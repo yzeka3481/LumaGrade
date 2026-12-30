@@ -506,6 +506,8 @@ function selectItem(idx) {
   renderMultiBar();
   renderSuggestBar();
   syncAllUi();
+  fitCanvasHolders();
+  requestAnimationFrame(() => fitCanvasHolders());
   scheduleRender();
 }
 
@@ -647,6 +649,29 @@ function renderSuggestBar() {
   }
 
   els.suggestBar.style.display = 'flex';
+}
+
+// --- PIKSEL HASSASİYETLİ ORAN KORUYUCU SIĞDIRMA (9:16 DAHİL KESİNTİSİZ) ---
+function fitSingleHolder(wrapEl, holderEl, imgW, imgH, padX = 6, padY = 4) {
+  if (!wrapEl || !holderEl || !imgW || !imgH) return;
+  const availW = Math.max(40, wrapEl.clientWidth - padX * 2);
+  const availH = Math.max(40, wrapEl.clientHeight - padY * 2);
+  if (availW <= 40 || availH <= 40) return;
+  const scale = Math.min(availW / imgW, availH / imgH);
+  const dispW = Math.max(2, Math.floor(imgW * scale));
+  const dispH = Math.max(2, Math.floor(imgH * scale));
+  holderEl.style.width = `${dispW}px`;
+  holderEl.style.height = `${dispH}px`;
+}
+
+function fitCanvasHolders() {
+  const item = getActiveItem();
+  if (!item || !item.previewImageData) return;
+  const { width, height } = item.previewImageData;
+  fitSingleHolder(els.canvasWrap, els.canvasHolder, width, height, 6, 4);
+  if (state.fsOpen) {
+    fitSingleHolder(els.fsStage, els.fsHolder, width, height, 6, 6);
+  }
 }
 
 // --- CANLI RENDER (NORMAL + TAM EKRAN SENKRON) ---
@@ -1257,6 +1282,8 @@ function openFullscreen() {
     ? 'Basılı tut: Orijinal • Önce/Sonra ile karşılaştır'
     : 'Basılı tut: Orijinal • Çift dokun: 2× Yakınlaştır';
   syncSplitUiVisibility();
+  fitCanvasHolders();
+  requestAnimationFrame(() => fitCanvasHolders());
   renderPreview();
   applyFullscreenTransform();
 }
@@ -1813,6 +1840,13 @@ function init() {
   syncColorControls();
   syncCropControls();
   bindEvents();
+
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => fitCanvasHolders());
+    ro.observe(els.canvasWrap);
+    ro.observe(els.fsStage);
+  }
+  window.addEventListener('resize', fitCanvasHolders);
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('./sw.js').then((reg) => reg.update()).catch(() => {});
