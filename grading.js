@@ -873,7 +873,7 @@ export const PRESETS = [
     badge: 'POCKET 3',
     desc: 'Resmi DJI Osmo Pocket 3 D-Log M → Rec.709 V1 (33x33x33 3D .cube LUT).',
     accent: ['#06b6d4', '#f59e0b'],
-    builtinCubePath: 'luts/dji_pocket3_dlogm_rec709_v1.cube',
+    builtinCubeId: 'pocket3-dlogm-v1',
     grade: {
       ...DEFAULT_GRADE,
       inputProfile: 'none'

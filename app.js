@@ -11,6 +11,7 @@ import {
   parseCubeLut,
   analyzeImageForSuggestions
 } from './grading.js';
+import { getPocket3DlogMLut } from './pocket3_lut.js';
 
 const STORAGE_WM_KEY = 'lumagrade_mobile_wm_v1';
 
@@ -118,6 +119,9 @@ const els = {
   suggestChips: $('suggestChips'),
   multiBar: $('multiBar'),
   multiThumbs: $('multiThumbs'),
+  btnToggleSelectAll: $('btnToggleSelectAll'),
+  btnApplyToAll: $('btnApplyToAll'),
+  btnDeleteActive: $('btnDeleteActive'),
 
   lutCatPills: $('lutCatPills'),
   activeCubeRow: $('activeCubeRow'),
@@ -403,6 +407,7 @@ async function handleSelectedFiles(fileList) {
           undoStack: [],
           analysis,
           suggestDismissed: false,
+          selected: true,
           trimStart: 0,
           trimEnd: 0
         };
@@ -440,6 +445,7 @@ async function handleSelectedFiles(fileList) {
           undoStack: [],
           analysis,
           suggestDismissed: false,
+          selected: true,
           trimStart: 0,
           trimEnd: 0
         };
@@ -608,20 +614,99 @@ async function scrubActiveVideo(timeSec) {
   }
 }
 
+function removeItemAt(idx) {
+  if (idx < 0 || idx >= state.items.length) return;
+  const [removed] = state.items.splice(idx, 1);
+  if (removed?.objectUrl) {
+    try { URL.revokeObjectURL(removed.objectUrl); } catch {}
+  }
+
+  if (state.items.length === 0) {
+    stopVideoPlayback();
+    closeFullscreen();
+    state.activeIdx = -1;
+    state.splitMode = false;
+    els.viewerArea.style.display = 'none';
+    els.emptyState.style.display = 'grid';
+    els.multiBar.style.display = 'none';
+    els.videoBar.style.display = 'none';
+    els.suggestBar.style.display = 'none';
+    syncAllUi();
+    showToast('Medya silindi.', 'info');
+    return;
+  }
+
+  let nextIdx = state.activeIdx;
+  if (idx < state.activeIdx) nextIdx = state.activeIdx - 1;
+  else if (idx === state.activeIdx) nextIdx = Math.min(idx, state.items.length - 1);
+  selectItem(nextIdx);
+  showToast(`"${removed.name}" listeden kaldırıldı.`, 'info');
+}
+
 function renderMultiBar() {
-  if (state.items.length <= 1) {
+  if (state.items.length === 0) {
     els.multiBar.style.display = 'none';
     return;
   }
   els.multiBar.style.display = 'flex';
   els.multiThumbs.innerHTML = '';
+
+  const totalCount = state.items.length;
+  const selCount = state.items.filter((x) => x.selected).length;
+
   state.items.forEach((it, i) => {
-    const btn = document.createElement('button');
-    btn.className = `m-thumb ${i === state.activeIdx ? 'active' : ''}`;
-    btn.innerHTML = `<img src="${it.thumbUrl}" alt="" />${it.mediaType === 'video' ? '<span class="m-thumb-vid">VID</span>' : ''}`;
-    btn.addEventListener('click', () => selectItem(i));
-    els.multiThumbs.appendChild(btn);
+    const wrap = document.createElement('div');
+    wrap.className = `m-thumb ${i === state.activeIdx ? 'active' : ''} ${it.selected ? '' : 'unselected'}`;
+
+    const img = document.createElement('img');
+    img.src = it.thumbUrl;
+    img.alt = '';
+    wrap.appendChild(img);
+
+    if (totalCount > 1) {
+      const chk = document.createElement('button');
+      chk.className = `m-thumb-chk ${it.selected ? 'checked' : ''}`;
+      chk.textContent = '✓';
+      chk.title = it.selected ? 'Kayıt seçiminden çıkar' : 'Kaydetmek için seç';
+      chk.addEventListener('click', (e) => {
+        e.stopPropagation();
+        it.selected = !it.selected;
+        renderMultiBar();
+      });
+      wrap.appendChild(chk);
+    }
+
+    const del = document.createElement('button');
+    del.className = 'm-thumb-del';
+    del.textContent = '×';
+    del.title = 'Listeden sil';
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeItemAt(i);
+    });
+    wrap.appendChild(del);
+
+    if (it.mediaType === 'video') {
+      const badge = document.createElement('span');
+      badge.className = 'm-thumb-vid';
+      badge.textContent = 'VID';
+      wrap.appendChild(badge);
+    }
+
+    wrap.addEventListener('click', () => selectItem(i));
+    els.multiThumbs.appendChild(wrap);
   });
+
+  if (totalCount > 1) {
+    els.btnToggleSelectAll.style.display = 'inline-block';
+    els.btnToggleSelectAll.textContent = `✓ ${selCount}/${totalCount}`;
+    els.btnApplyToAll.style.display = 'inline-block';
+    els.btnDeleteActive.style.display = 'none';
+  } else {
+    els.btnToggleSelectAll.style.display = 'none';
+    els.btnApplyToAll.style.display = 'none';
+    els.btnDeleteActive.style.display = 'inline-block';
+  }
 }
 
 function renderSuggestBar() {
@@ -775,18 +860,10 @@ function updateCropOverlay() {
 }
 
 // --- LUT KATEGORİLERİ & KARTLAR ---
-const builtinCubeCache = new Map();
-
-async function loadBuiltinCube(preset) {
-  if (!preset?.builtinCubePath) return null;
-  if (builtinCubeCache.has(preset.builtinCubePath)) {
-    return builtinCubeCache.get(preset.builtinCubePath);
-  }
-  const res = await fetch(`./${preset.builtinCubePath}`);
-  if (!res.ok) throw new Error('Yerleşik Pocket 3 LUT dosyası yüklenemedi.');
-  const parsed = parseCubeLut(await res.text(), preset.name);
-  builtinCubeCache.set(preset.builtinCubePath, parsed);
-  return parsed;
+function getBuiltinCube(preset) {
+  if (!preset?.builtinCubeId) return null;
+  if (preset.builtinCubeId === 'pocket3-dlogm-v1') return getPocket3DlogMLut();
+  return null;
 }
 
 function getFilteredPresets() {
@@ -796,7 +873,7 @@ function getFilteredPresets() {
       (p) =>
         p.media === 'video' ||
         p.id === 'original' ||
-        Boolean(p.builtinCubePath) ||
+        Boolean(p.builtinCubeId) ||
         (p.grade?.inputProfile && p.grade.inputProfile !== 'none')
     );
   }
@@ -838,21 +915,13 @@ function renderLutStrip() {
   }
 }
 
-async function applyPreset(preset) {
+function applyPreset(preset) {
   const item = getActiveItem();
   if (!item) {
     showToast('Önce bir fotoğraf veya video seçin.', 'error');
     return;
   }
-  let cubeLut = null;
-  if (preset.builtinCubePath) {
-    try {
-      cubeLut = await loadBuiltinCube(preset);
-    } catch (err) {
-      showToast(err.message, 'error');
-      return;
-    }
-  }
+  const cubeLut = preset.builtinCubeId ? getBuiltinCube(preset) : null;
   pushUndo(item);
   const kept = {
     cropAspect: item.grade.cropAspect,
@@ -994,7 +1063,7 @@ function syncAllUi() {
   els.valLutStrength.textContent = `${Math.round(str)}%`;
 
   const activePresetObj = PRESETS.find((p) => p.id === item?.presetId);
-  if (item?.customCube && !activePresetObj?.builtinCubePath) {
+  if (item?.customCube && !activePresetObj?.builtinCubeId) {
     els.activeCubeLabel.textContent = `.cube: ${item.customCube.title}`;
     els.activeCubeRow.style.display = 'flex';
   } else {
@@ -1557,7 +1626,17 @@ function bindEvents() {
     els.suggestBar.style.display = 'none';
   });
 
-  $('btnApplyToAll').addEventListener('click', () => {
+  els.btnDeleteActive.addEventListener('click', () => {
+    if (state.activeIdx >= 0) removeItemAt(state.activeIdx);
+  });
+
+  els.btnToggleSelectAll.addEventListener('click', () => {
+    const allSel = state.items.every((x) => x.selected);
+    for (const it of state.items) it.selected = !allSel;
+    renderMultiBar();
+  });
+
+  els.btnApplyToAll.addEventListener('click', () => {
     const active = getActiveItem();
     if (!active || state.items.length < 2) return;
     for (const it of state.items) {
@@ -1736,17 +1815,32 @@ function bindEvents() {
     if (!item) return;
     stopVideoPlayback();
     const isVid = item.mediaType === 'video';
-    els.exportSheetTitle.textContent = isVid ? 'Video Kaydet & Paylaş' : 'JPEG Kaydet & Paylaş';
+    const selectedPhotos = state.items.filter((i) => i.mediaType === 'photo' && i.selected);
+    const totalPhotos = state.items.filter((i) => i.mediaType === 'photo').length;
+
+    els.exportSheetTitle.textContent = isVid
+      ? 'Video Kaydet & Paylaş'
+      : totalPhotos > 1
+      ? `JPEG Kaydet (${selectedPhotos.length}/${totalPhotos} seçili)`
+      : 'JPEG Kaydet & Paylaş';
     els.photoExportFields.style.display = isVid ? 'none' : 'flex';
     els.videoExportFields.style.display = isVid ? 'flex' : 'none';
-    els.btnShareLabel.textContent = isVid ? '📤 Videoyu Paylaş / Kaydet' : '📤 Paylaş / Galeriye Kaydet';
-    els.btnDownloadLabel.textContent = isVid ? '⬇ Video Olarak İndir' : '⬇ JPEG Olarak İndir';
 
-    const photoCount = state.items.filter((i) => i.mediaType === 'photo').length;
-    els.btnDownloadAll.style.display = !isVid && photoCount > 1 ? 'block' : 'none';
-    if (!isVid && photoCount > 1) {
-      els.btnDownloadAll.textContent = `⬇ Tüm Fotoğrafları İndir (${photoCount})`;
+    if (isVid) {
+      els.btnShareLabel.textContent = '📤 Videoyu Paylaş / Kaydet';
+      els.btnDownloadLabel.textContent = '⬇ Video Olarak İndir';
+      els.btnDownloadAll.style.display = 'none';
+    } else if (selectedPhotos.length > 1) {
+      els.btnShareLabel.textContent = `📤 Seçilileri Paylaş / Galeriye Kaydet (${selectedPhotos.length})`;
+      els.btnDownloadLabel.textContent = '⬇ Sadece Bu Fotoğrafı İndir';
+      els.btnDownloadAll.style.display = 'block';
+      els.btnDownloadAll.textContent = `⬇ Seçili Fotoğrafları İndir (${selectedPhotos.length})`;
+    } else {
+      els.btnShareLabel.textContent = '📤 Paylaş / Galeriye Kaydet';
+      els.btnDownloadLabel.textContent = '⬇ JPEG Olarak İndir';
+      els.btnDownloadAll.style.display = 'none';
     }
+
     els.exportProgFill.style.width = '0%';
     setExportBusy(false);
     els.exportSheet.style.display = 'flex';
@@ -1800,6 +1894,40 @@ function bindEvents() {
 
   els.btnSharePhoto.addEventListener('click', async () => {
     try {
+      const item = getActiveItem();
+      const selectedPhotos = state.items.filter((i) => i.mediaType === 'photo' && i.selected);
+
+      // Birden fazla fotoğraf seçiliyse hepsini tek paylaşım menüsünde galeriye kaydet
+      if (item?.mediaType === 'photo' && selectedPhotos.length > 1) {
+        setExportBusy(true, `Hazırlanıyor: 1 / ${selectedPhotos.length}...`);
+        const files = [];
+        const blobs = [];
+        for (let i = 0; i < selectedPhotos.length; i++) {
+          els.exportStatus.textContent = `Hazırlanıyor: ${i + 1} / ${selectedPhotos.length}...`;
+          els.exportProgFill.style.width = `${Math.round(((i + 1) / selectedPhotos.length) * 100)}%`;
+          const res = await renderFullResJpegBlob(selectedPhotos[i], {
+            quality: (Number(els.expQuality.value) || 95) / 100,
+            maxDim: Number(els.expMaxDim.value) || 4096,
+            watermarkText: els.expWatermark.value || ''
+          });
+          files.push(new File([res.blob], res.fileName, { type: res.mime }));
+          blobs.push(res);
+        }
+        if (navigator.canShare && navigator.canShare({ files })) {
+          await navigator.share({ files, title: 'LumaGrade' });
+          showToast(`${files.length} fotoğraf paylaşıma hazır.`, 'success');
+        } else {
+          for (const res of blobs) {
+            triggerDownload(res.blob, res.fileName);
+            await new Promise((r) => setTimeout(r, 280));
+          }
+          showToast(`${blobs.length} seçili fotoğraf indirildi.`, 'success');
+        }
+        setExportBusy(false);
+        els.exportSheet.style.display = 'none';
+        return;
+      }
+
       const res = await produceActiveExport();
       if (!res) return;
       const file = new File([res.blob], res.fileName, { type: res.mime });
@@ -1833,8 +1961,11 @@ function bindEvents() {
   });
 
   els.btnDownloadAll.addEventListener('click', async () => {
-    const photos = state.items.filter((i) => i.mediaType === 'photo');
-    if (!photos.length) return;
+    const photos = state.items.filter((i) => i.mediaType === 'photo' && i.selected);
+    if (!photos.length) {
+      showToast('Kaydetmek için şeritten en az bir fotoğraf işaretleyin (✓).', 'error');
+      return;
+    }
     setExportBusy(true, `Hazırlanıyor: 1 / ${photos.length}...`);
     try {
       for (let i = 0; i < photos.length; i++) {
@@ -1848,7 +1979,7 @@ function bindEvents() {
         triggerDownload(res.blob, res.fileName);
         await new Promise((r) => setTimeout(r, 320));
       }
-      showToast(`${photos.length} fotoğraf JPEG olarak indirildi.`, 'success');
+      showToast(`${photos.length} seçili fotoğraf JPEG olarak indirildi.`, 'success');
       setExportBusy(false);
       els.exportSheet.style.display = 'none';
     } catch (err) {
@@ -1900,11 +2031,6 @@ function init() {
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('./sw.js').then((reg) => reg.update()).catch(() => {});
-  }
-
-  // Yerleşik .cube LUT dosyalarını arka planda önceden önbelleğe al
-  for (const p of PRESETS) {
-    if (p.builtinCubePath) loadBuiltinCube(p).catch(() => {});
   }
 }
 

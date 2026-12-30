@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
-  <link rel="stylesheet" href="./styles.css?v=6" />
+  <link rel="stylesheet" href="./styles.css?v=7" />
 </head>
 <body>
   <div class="mobile-shell">
@@ -106,10 +106,14 @@
           <button class="m-suggest-close" id="btnCloseSuggest" aria-label="Kapat">×</button>
         </div>
 
-        <!-- Çoklu Medya Şeridi -->
+        <!-- Medya Şeridi (Silme & Kayıt Seçimi) -->
         <div class="m-multi-bar" id="multiBar" style="display:none;">
           <div class="m-multi-thumbs" id="multiThumbs"></div>
-          <button class="m-mini-action" id="btnApplyToAll" title="Bu ayarı tüm seçili öğelere uygula">Hepsine Uygula</button>
+          <div class="m-multi-actions">
+            <button class="m-mini-btn" id="btnToggleSelectAll" title="Kaydedilecekleri tümünü seç / kaldır" style="display:none;">✓ Tümü</button>
+            <button class="m-mini-action" id="btnApplyToAll" title="Bu ayarı tüm öğelere uygula" style="display:none;">Hepsine</button>
+            <button class="m-mini-danger" id="btnDeleteActive" title="Bu fotoğrafı/videoyu sil">🗑 Sil</button>
+          </div>
         </div>
       </div>
     </main>
@@ -296,7 +300,7 @@
             <span id="btnDownloadLabel">⬇ JPEG Olarak İndir</span>
           </button>
           <button class="m-sec-btn" id="btnDownloadAll" style="display:none;">
-            <span>⬇ Tüm Fotoğrafları İndir</span>
+            <span>⬇ Seçilileri İndir</span>
           </button>
           <button class="m-sec-btn m-danger-btn" id="btnCancelVideoExport" style="display:none;">
             <span>İptal Et</span>
@@ -309,6 +313,6 @@
   <!-- BİLDİRİM TOAST -->
   <div class="m-toast" id="toastEl"></div>
 
-  <script type="module" src="./app.js?v=6"></script>
+  <script type="module" src="./app.js?v=7"></script>
 </body>
 </html>

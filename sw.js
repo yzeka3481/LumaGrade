@@ -1,11 +1,11 @@
-const CACHE_NAME = 'lumagrade-mobile-v6';
+const CACHE_NAME = 'lumagrade-mobile-v7';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6',
-  './app.js?v=6',
+  './styles.css?v=7',
+  './app.js?v=7',
   './grading.js',
-  './luts/dji_pocket3_dlogm_rec709_v1.cube',
+  './pocket3_lut.js',
   './manifest.webmanifest',
   './icon.svg',
   './icon-192.png',
