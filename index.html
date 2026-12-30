@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="LumaGrade" />
-  <title>LumaGrade Mobile — Fotoğraf Color Grading</title>
+  <title>LumaGrade Mobile — Fotoğraf &amp; Video Color Grading</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
@@ -23,9 +23,9 @@
       </div>
 
       <div class="m-top-actions">
-        <input type="file" id="photoInput" accept="image/*" multiple style="display:none;" />
+        <input type="file" id="photoInput" accept="image/*,video/*" multiple style="display:none;" />
         <input type="file" id="cubeInput" accept=".cube" style="display:none;" />
-        <button class="m-icon-btn" id="btnPickPhotosTop" title="Fotoğraf Ekle" aria-label="Fotoğraf Ekle">
+        <button class="m-icon-btn" id="btnPickPhotosTop" title="Fotoğraf veya Video Ekle" aria-label="Fotoğraf veya Video Ekle">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
         </button>
         <button class="m-icon-btn" id="btnUndo" title="Geri Al" aria-label="Geri Al" disabled>
@@ -33,6 +33,9 @@
         </button>
         <button class="m-icon-btn" id="btnSplitToggle" title="Önce / Sonra" aria-label="Önce / Sonra" disabled>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+        </button>
+        <button class="m-icon-btn" id="btnFullscreen" title="Tam Ekran İncele" aria-label="Tam Ekran İncele" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
         </button>
         <button class="m-icon-btn" id="btnResetAll" title="Sıfırla" aria-label="Sıfırla" disabled>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/></svg>
@@ -49,24 +52,24 @@
           <img src="./icon.svg" alt="LumaGrade" class="m-welcome-icon" />
           <h1>LumaGrade Mobile</h1>
           <p>
-            <strong>iPhone</strong>, <strong>Sony A7R IV</strong> ve <strong>Osmo Pocket</strong> renk LUT'larıyla fotoğraflarını doğrudan telefonunda, sunucuya yüklemeden düzenle.
+            <strong>iPhone</strong>, <strong>Sony A7R IV</strong> ve <strong>Osmo Pocket</strong> (D-Log M) LUT'larıyla fotoğraf ve videolarını doğrudan telefonunda düzenle.
           </p>
           <button class="m-cta-btn" id="btnPickPhotosHero">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-6 6"/></svg>
-            <span>Galeriden Fotoğraf Seç</span>
+            <span>Galeriden Fotoğraf / Video Seç</span>
           </button>
           <div class="m-welcome-badges">
+            <span>Fotoğraf &amp; Video</span>
+            <span>D-Log M / Apple Log</span>
             <span>%100 Cihaz İçi</span>
-            <span>Çevrimdışı Çalışır</span>
-            <span>Tam Kalite JPEG</span>
           </div>
-          <p class="m-pwa-tip" id="pwaTip">
+          <p class="m-pwa-tip">
             İpucu: iPhone'da <strong>Paylaş → Ana Ekrana Ekle</strong>, Android'de <strong>Uygulamayı Yükle</strong> ile telefonuna uygulama gibi kurabilirsin.
           </p>
         </div>
       </div>
 
-      <!-- Fotoğraf Önizleme -->
+      <!-- Önizleme Alanı -->
       <div class="m-viewer" id="viewerArea" style="display:none;">
         <div class="m-canvas-wrap" id="canvasWrap">
           <div class="m-canvas-holder" id="canvasHolder">
@@ -76,22 +79,37 @@
             </div>
             <div class="m-align-grid" id="alignGrid" style="display:none;"></div>
             <div class="m-split-line" id="splitLine" style="display:none;">
+              <div class="m-split-bar"></div>
               <div class="m-split-knob">⇄</div>
             </div>
+            <span class="m-split-tag m-split-tag-l" id="splitTagL" style="display:none;">ORİJİNAL</span>
+            <span class="m-split-tag m-split-tag-r" id="splitTagR" style="display:none;">SONRA</span>
             <div class="m-pill-overlay" id="originalPill" style="display:none;">ORİJİNAL</div>
           </div>
+          <video id="videoPlayer" playsinline webkit-playsinline muted preload="auto" style="display:none;"></video>
         </div>
 
-        <!-- Akıllı Sahne Önerisi (Kompakt, Kapatılabilir) -->
+        <!-- Video Oynatma & Kesme (Trim) Çubuğu -->
+        <div class="m-video-bar" id="videoBar" style="display:none;">
+          <button class="m-play-btn" id="btnVideoPlay" aria-label="Oynat / Duraklat">▶</button>
+          <input type="range" id="videoScrub" min="0" max="10" step="0.05" value="0" />
+          <span class="m-vid-time" id="videoTimeLabel">00:00</span>
+          <button class="m-trim-btn" id="btnTrimIn" title="Başlangıç kesme noktası">[</button>
+          <button class="m-trim-btn" id="btnTrimOut" title="Bitiş kesme noktası">]</button>
+          <span class="m-trim-pill" id="trimPill" style="display:none;"></span>
+          <button class="m-trim-btn" id="btnTrimClear" title="Kesimi sıfırla" style="display:none;">×</button>
+        </div>
+
+        <!-- Akıllı Sahne Önerisi -->
         <div class="m-suggest-bar" id="suggestBar" style="display:none;">
           <div class="m-suggest-scroll" id="suggestChips"></div>
           <button class="m-suggest-close" id="btnCloseSuggest" aria-label="Kapat">×</button>
         </div>
 
-        <!-- Çoklu Fotoğraf Şeridi (Yalnızca 2+ fotoğraf seçildiğinde görünür) -->
+        <!-- Çoklu Medya Şeridi -->
         <div class="m-multi-bar" id="multiBar" style="display:none;">
           <div class="m-multi-thumbs" id="multiThumbs"></div>
-          <button class="m-mini-action" id="btnApplyToAll" title="Bu ayarı tüm seçili fotoğraflara uygula">Hepsine Uygula</button>
+          <button class="m-mini-action" id="btnApplyToAll" title="Bu ayarı tüm seçili öğelere uygula">Hepsine Uygula</button>
         </div>
       </div>
     </main>
@@ -191,32 +209,73 @@
     </section>
   </div>
 
+  <!-- TAM EKRAN İNCELEME MODU -->
+  <div class="m-fs-overlay" id="fsOverlay" style="display:none;">
+    <div class="m-fs-top">
+      <div class="m-fs-hint" id="fsHint">Basılı tut: Orijinal • Çift dokun: Yakınlaştır</div>
+      <div class="m-fs-actions">
+        <button class="m-fs-btn" id="btnFsPlay" style="display:none;">▶ Oynat</button>
+        <button class="m-fs-btn" id="btnFsSplit">Önce / Sonra</button>
+        <button class="m-fs-btn" id="btnFsZoom">2× Yakınlaştır</button>
+        <button class="m-fs-close" id="btnFsClose" aria-label="Kapat">×</button>
+      </div>
+    </div>
+    <div class="m-fs-stage" id="fsStage">
+      <div class="m-fs-holder" id="fsHolder">
+        <canvas id="fsCanvas"></canvas>
+        <div class="m-split-line" id="fsSplitLine" style="display:none;">
+          <div class="m-split-bar"></div>
+          <div class="m-split-knob">⇄</div>
+        </div>
+        <span class="m-split-tag m-split-tag-l" id="fsSplitTagL" style="display:none;">ORİJİNAL</span>
+        <span class="m-split-tag m-split-tag-r" id="fsSplitTagR" style="display:none;">SONRA</span>
+        <div class="m-pill-overlay" id="fsOriginalPill" style="display:none;">ORİJİNAL</div>
+      </div>
+    </div>
+  </div>
+
   <!-- DIŞA AKTARMA / KAYDETME ALT ÇEKMECESİ -->
   <div class="m-sheet-backdrop" id="exportSheet" style="display:none;">
     <div class="m-sheet">
       <div class="m-sheet-handle"></div>
       <div class="m-sheet-header">
-        <h3>JPEG Kaydet &amp; Paylaş</h3>
+        <h3 id="exportSheetTitle">JPEG Kaydet &amp; Paylaş</h3>
         <button class="m-icon-btn" id="btnCloseExport" aria-label="Kapat">×</button>
       </div>
 
       <div class="m-sheet-body">
-        <div class="m-field">
-          <div class="m-field-head">
-            <label for="expQuality">JPEG Kalitesi</label>
-            <strong id="expQualityVal">95%</strong>
+        <!-- Fotoğraf Seçenekleri -->
+        <div id="photoExportFields" class="m-field-group">
+          <div class="m-field">
+            <div class="m-field-head">
+              <label for="expQuality">JPEG Kalitesi</label>
+              <strong id="expQualityVal">95%</strong>
+            </div>
+            <input type="range" id="expQuality" min="75" max="100" step="1" value="95" />
           </div>
-          <input type="range" id="expQuality" min="75" max="100" step="1" value="95" />
+
+          <div class="m-field">
+            <label for="expMaxDim">Çözünürlük</label>
+            <select id="expMaxDim">
+              <option value="4096" selected>Tam Kalite (Maks. 4096 px — Cihaz Güvenli)</option>
+              <option value="2560">Yüksek / 2K (2560 px)</option>
+              <option value="2048">Instagram / Sosyal Medya (2048 px)</option>
+              <option value="1600">Hızlı Paylaşım (1600 px)</option>
+            </select>
+          </div>
         </div>
 
-        <div class="m-field">
-          <label for="expMaxDim">Çözünürlük</label>
-          <select id="expMaxDim">
-            <option value="4096" selected>Tam Kalite (Maks. 4096 px — Cihaz Güvenli)</option>
-            <option value="2560">Yüksek / 2K (2560 px)</option>
-            <option value="2048">Instagram / Sosyal Medya (2048 px)</option>
-            <option value="1600">Hızlı Paylaşım (1600 px)</option>
-          </select>
+        <!-- Video Seçenekleri -->
+        <div id="videoExportFields" class="m-field-group" style="display:none;">
+          <div class="m-field">
+            <label for="expVideoRes">Video Çözünürlüğü (Ses Korunur)</label>
+            <select id="expVideoRes">
+              <option value="1080" selected>Full HD (1080p — Önerilen)</option>
+              <option value="720">HD (720p — Daha Hızlı)</option>
+              <option value="0">Orijinal Boyut (Maks. 1920px)</option>
+            </select>
+          </div>
+          <div class="m-field-hint">Video cihazda gerçek zamanlı işlenip kaydedilir (kısa/orta klipler için idealdir).</div>
         </div>
 
         <div class="m-field">
@@ -224,17 +283,23 @@
           <input type="text" id="expWatermark" placeholder="örn: © Me On The Road (boş bırakılabilir)" />
         </div>
 
-        <div class="m-export-status" id="exportStatus" style="display:none;">Hazırlanıyor...</div>
+        <div class="m-export-prog" id="exportProgWrap" style="display:none;">
+          <div class="m-export-status" id="exportStatus">Hazırlanıyor...</div>
+          <div class="m-prog-track"><div class="m-prog-fill" id="exportProgFill"></div></div>
+        </div>
 
         <div class="m-sheet-actions">
           <button class="m-cta-btn" id="btnSharePhoto">
-            <span>📤 Paylaş / Galeriye Kaydet</span>
+            <span id="btnShareLabel">📤 Paylaş / Galeriye Kaydet</span>
           </button>
           <button class="m-sec-btn" id="btnDownloadPhoto">
-            <span>⬇ JPEG Olarak İndir</span>
+            <span id="btnDownloadLabel">⬇ JPEG Olarak İndir</span>
           </button>
           <button class="m-sec-btn" id="btnDownloadAll" style="display:none;">
             <span>⬇ Tüm Fotoğrafları İndir</span>
+          </button>
+          <button class="m-sec-btn m-danger-btn" id="btnCancelVideoExport" style="display:none;">
+            <span>İptal Et</span>
           </button>
         </div>
       </div>

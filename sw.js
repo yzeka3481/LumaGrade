@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lumagrade-mobile-v1';
+const CACHE_NAME = 'lumagrade-mobile-v2';
 const ASSETS = [
   './',
   './index.html',

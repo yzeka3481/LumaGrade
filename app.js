@@ -16,6 +16,7 @@ const STORAGE_WM_KEY = 'lumagrade_mobile_wm_v1';
 
 const MOBILE_CATS = [
   { id: 'all', name: 'Tümü' },
+  { id: 'video', name: 'Video (Log)' },
   { id: 'iphone', name: 'iPhone' },
   { id: 'sony-a7r4', name: 'Sony A7R IV' },
   { id: 'osmo-pocket', name: 'Osmo' },
@@ -51,16 +52,29 @@ const GEOM_PARAMS = [
 ];
 
 const state = {
-  items: [], // [{ id, name, file, thumbUrl, previewImageData, grade, presetId, customCube, undoStack, analysis }]
+  items: [], // [{ id, mediaType:'photo'|'video', name, file, objectUrl, duration, origWidth, origHeight, thumbUrl, previewImageData, grade, presetId, customCube, undoStack, analysis, suggestDismissed, trimStart, trimEnd }]
   activeIdx: -1,
   activeTab: 'lut',
   lutCat: 'all',
   activeLightKey: 'exposure',
   activeColorKey: 'temperature',
   activeGeomKey: 'straighten',
+
   splitMode: false,
   splitPos: 0.5,
   holdingOriginal: false,
+
+  // Video canlı oynatma
+  videoPlaying: false,
+  videoRafId: null,
+  videoExportCancel: null,
+
+  // Tam ekran inceleme
+  fsOpen: false,
+  fsZoom: 1,
+  fsPanX: 0,
+  fsPanY: 0,
+
   gradedImageData: null,
   renderQueued: false,
   toastTimer: null
@@ -73,6 +87,7 @@ const els = {
   cubeInput: $('cubeInput'),
   btnUndo: $('btnUndo'),
   btnSplitToggle: $('btnSplitToggle'),
+  btnFullscreen: $('btnFullscreen'),
   btnResetAll: $('btnResetAll'),
   btnOpenExport: $('btnOpenExport'),
 
@@ -85,7 +100,19 @@ const els = {
   cropBox: $('cropBox'),
   alignGrid: $('alignGrid'),
   splitLine: $('splitLine'),
+  splitTagL: $('splitTagL'),
+  splitTagR: $('splitTagR'),
   originalPill: $('originalPill'),
+  videoPlayer: $('videoPlayer'),
+
+  videoBar: $('videoBar'),
+  btnVideoPlay: $('btnVideoPlay'),
+  videoScrub: $('videoScrub'),
+  videoTimeLabel: $('videoTimeLabel'),
+  btnTrimIn: $('btnTrimIn'),
+  btnTrimOut: $('btnTrimOut'),
+  trimPill: $('trimPill'),
+  btnTrimClear: $('btnTrimClear'),
 
   suggestBar: $('suggestBar'),
   suggestChips: $('suggestChips'),
@@ -118,20 +145,48 @@ const els = {
   btnFlipX: $('btnFlipX'),
   btnFlipY: $('btnFlipY'),
 
+  // Tam ekran
+  fsOverlay: $('fsOverlay'),
+  fsHint: $('fsHint'),
+  fsStage: $('fsStage'),
+  fsHolder: $('fsHolder'),
+  fsCanvas: $('fsCanvas'),
+  fsSplitLine: $('fsSplitLine'),
+  fsSplitTagL: $('fsSplitTagL'),
+  fsSplitTagR: $('fsSplitTagR'),
+  fsOriginalPill: $('fsOriginalPill'),
+  btnFsPlay: $('btnFsPlay'),
+  btnFsSplit: $('btnFsSplit'),
+  btnFsZoom: $('btnFsZoom'),
+  btnFsClose: $('btnFsClose'),
+
+  // Dışa aktarma
   exportSheet: $('exportSheet'),
+  exportSheetTitle: $('exportSheetTitle'),
+  photoExportFields: $('photoExportFields'),
+  videoExportFields: $('videoExportFields'),
   expQuality: $('expQuality'),
   expQualityVal: $('expQualityVal'),
   expMaxDim: $('expMaxDim'),
+  expVideoRes: $('expVideoRes'),
   expWatermark: $('expWatermark'),
+  exportProgWrap: $('exportProgWrap'),
   exportStatus: $('exportStatus'),
+  exportProgFill: $('exportProgFill'),
   btnSharePhoto: $('btnSharePhoto'),
+  btnShareLabel: $('btnShareLabel'),
   btnDownloadPhoto: $('btnDownloadPhoto'),
+  btnDownloadLabel: $('btnDownloadLabel'),
   btnDownloadAll: $('btnDownloadAll'),
+  btnCancelVideoExport: $('btnCancelVideoExport'),
 
   toastEl: $('toastEl')
 };
 
 const previewCtx = els.previewCanvas.getContext('2d', { willReadFrequently: true });
+const fsCtx = els.fsCanvas.getContext('2d', { willReadFrequently: true });
+const vidOffscreen = document.createElement('canvas');
+const vidOffCtx = vidOffscreen.getContext('2d', { willReadFrequently: true });
 
 function showToast(msg, type = 'info') {
   els.toastEl.textContent = msg;
@@ -140,6 +195,11 @@ function showToast(msg, type = 'info') {
   state.toastTimer = setTimeout(() => {
     els.toastEl.classList.remove('show');
   }, 2800);
+}
+
+function formatTime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
 function getActiveItem() {
@@ -174,26 +234,41 @@ function updateTopButtons() {
   const hasItem = Boolean(item);
   els.btnUndo.disabled = !hasItem || item.undoStack.length === 0;
   els.btnSplitToggle.disabled = !hasItem;
+  els.btnFullscreen.disabled = !hasItem;
   els.btnResetAll.disabled = !hasItem;
   els.btnOpenExport.disabled = !hasItem;
   els.btnSplitToggle.classList.toggle('active', state.splitMode);
+  els.btnFsSplit.classList.toggle('active', state.splitMode);
 }
 
-// --- GÖRSEL YÜKLEME (EXIF DOĞRU YÖNLÜ) ---
+function syncSplitUiVisibility() {
+  const show = state.splitMode;
+  const pct = `${state.splitPos * 100}%`;
+  els.splitLine.style.display = show ? 'flex' : 'none';
+  els.splitLine.style.left = pct;
+  els.splitTagL.style.display = show ? 'inline-block' : 'none';
+  els.splitTagR.style.display = show ? 'inline-block' : 'none';
+
+  els.fsSplitLine.style.display = show ? 'flex' : 'none';
+  els.fsSplitLine.style.left = pct;
+  els.fsSplitTagL.style.display = show ? 'inline-block' : 'none';
+  els.fsSplitTagR.style.display = show ? 'inline-block' : 'none';
+  updateTopButtons();
+}
+
+// --- FOTOĞRAF & VİDEO ÇÖZÜMLEME ---
 async function decodeImageFile(file) {
   if (typeof createImageBitmap === 'function') {
     try {
       const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
       return { source: bmp, width: bmp.width, height: bmp.height, close: () => bmp.close() };
-    } catch {
-      // Fallback below
-    }
+    } catch {}
   }
   const url = URL.createObjectURL(file);
   const img = await new Promise((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('Görsel okunamadı (JPEG/PNG/WebP desteklenir).'));
+    el.onerror = () => reject(new Error('Görsel okunamadı.'));
     el.src = url;
   });
   return {
@@ -209,8 +284,8 @@ function makeScaledCanvas(source, srcW, srcH, maxDim, maxPixels = 16_000_000) {
   if (srcW * scale * srcH * scale > maxPixels) {
     scale = Math.min(scale, Math.sqrt(maxPixels / (srcW * srcH)));
   }
-  const w = Math.max(2, Math.round(srcW * scale));
-  const h = Math.max(2, Math.round(srcH * scale));
+  const w = Math.max(2, Math.round(srcW * scale) & ~1);
+  const h = Math.max(2, Math.round(srcH * scale) & ~1);
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -219,82 +294,314 @@ function makeScaledCanvas(source, srcW, srcH, maxDim, maxPixels = 16_000_000) {
   return { canvas: c, ctx, width: w, height: h };
 }
 
+function seekVideoElement(videoEl, timeSec) {
+  return new Promise((resolve) => {
+    const target = Math.max(0, Math.min(timeSec, Math.max(0, (videoEl.duration || 1) - 0.05)));
+    if (Math.abs(videoEl.currentTime - target) < 0.03 && videoEl.readyState >= 2) {
+      resolve();
+      return;
+    }
+    const done = () => {
+      videoEl.removeEventListener('seeked', done);
+      videoEl.removeEventListener('error', done);
+      resolve();
+    };
+    videoEl.addEventListener('seeked', done, { once: true });
+    videoEl.addEventListener('error', done, { once: true });
+    videoEl.currentTime = target;
+  });
+}
+
+async function decodeVideoFile(file) {
+  const objectUrl = URL.createObjectURL(file);
+  const tempVid = document.createElement('video');
+  tempVid.muted = true;
+  tempVid.playsInline = true;
+  tempVid.preload = 'auto';
+  tempVid.src = objectUrl;
+
+  await new Promise((resolve, reject) => {
+    const ok = () => { cleanup(); resolve(); };
+    const err = () => { cleanup(); reject(new Error('Tarayıcı bu video formatını/kodeğini desteklemiyor.')); };
+    const cleanup = () => {
+      tempVid.removeEventListener('loadeddata', ok);
+      tempVid.removeEventListener('error', err);
+    };
+    tempVid.addEventListener('loadeddata', ok);
+    tempVid.addEventListener('error', err);
+    tempVid.load();
+  });
+
+  const duration = Number.isFinite(tempVid.duration) ? tempVid.duration : 0;
+  const origWidth = tempVid.videoWidth || 1280;
+  const origHeight = tempVid.videoHeight || 720;
+
+  await seekVideoElement(tempVid, Math.min(0.4, duration * 0.1));
+
+  // Mobilde canlı 30fps renklendirme için önizleme genişliği maks 720px
+  const prev = makeScaledCanvas(tempVid, origWidth, origHeight, 720, 480_000);
+  const previewImageData = prev.ctx.getImageData(0, 0, prev.width, prev.height);
+
+  const thumb = makeScaledCanvas(tempVid, origWidth, origHeight, 110, 20_000);
+  const thumbUrl = thumb.canvas.toDataURL('image/jpeg', 0.72);
+  tempVid.src = '';
+
+  return { objectUrl, duration, origWidth, origHeight, previewImageData, thumbUrl };
+}
+
 async function handleSelectedFiles(fileList) {
-  const files = Array.from(fileList || []).filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name));
+  const files = Array.from(fileList || []).filter((f) => {
+    const t = f.type || '';
+    return (
+      t.startsWith('image/') ||
+      t.startsWith('video/') ||
+      /\.(jpe?g|png|webp|heic|heif|mp4|mov|m4v|webm)$/i.test(f.name)
+    );
+  });
   if (!files.length) {
-    showToast('Lütfen en az bir fotoğraf seçin.', 'error');
+    showToast('Lütfen en az bir fotoğraf veya video seçin.', 'error');
     return;
   }
 
-  let added = 0;
+  let addedPhotos = 0;
+  let addedVideos = 0;
   let firstAddedIdx = -1;
 
   for (const file of files) {
+    const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
+    const lower = file.name.toLowerCase();
+    let cameraHint = null;
+    if (lower.startsWith('dsc') || lower.includes('a7r') || lower.startsWith('c00')) cameraHint = 'sony-a7r4';
+    else if (lower.startsWith('img_') || lower.includes('iphone')) cameraHint = 'iphone';
+    else if (lower.startsWith('dji_')) cameraHint = 'osmo-pocket';
+
     try {
-      const decoded = await decodeImageFile(file);
-      const prev = makeScaledCanvas(decoded.source, decoded.width, decoded.height, 1080, 1_500_000);
-      const previewImageData = prev.ctx.getImageData(0, 0, prev.width, prev.height);
+      if (isVideo) {
+        showToast(`Video hazırlanıyor: ${file.name}...`, 'info');
+        const info = await decodeVideoFile(file);
+        const analysis = analyzeImageForSuggestions(info.previewImageData, {
+          mediaType: 'video',
+          isRaw: false,
+          cameraHint
+        });
+        const newItem = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          mediaType: 'video',
+          name: file.name,
+          file,
+          objectUrl: info.objectUrl,
+          duration: info.duration,
+          origWidth: info.origWidth,
+          origHeight: info.origHeight,
+          thumbUrl: info.thumbUrl,
+          previewImageData: info.previewImageData,
+          grade: cloneGrade(DEFAULT_GRADE),
+          presetId: 'original',
+          customCube: null,
+          undoStack: [],
+          analysis,
+          suggestDismissed: false,
+          trimStart: 0,
+          trimEnd: 0
+        };
+        if (firstAddedIdx === -1) firstAddedIdx = state.items.length;
+        state.items.push(newItem);
+        addedVideos++;
+      } else {
+        const decoded = await decodeImageFile(file);
+        const prev = makeScaledCanvas(decoded.source, decoded.width, decoded.height, 1080, 1_500_000);
+        const previewImageData = prev.ctx.getImageData(0, 0, prev.width, prev.height);
+        const thumb = makeScaledCanvas(decoded.source, decoded.width, decoded.height, 110, 20_000);
+        const thumbUrl = thumb.canvas.toDataURL('image/jpeg', 0.72);
+        decoded.close();
 
-      const thumb = makeScaledCanvas(decoded.source, decoded.width, decoded.height, 110, 20_000);
-      const thumbUrl = thumb.canvas.toDataURL('image/jpeg', 0.72);
-      decoded.close();
+        const analysis = analyzeImageForSuggestions(previewImageData, {
+          mediaType: 'photo',
+          isRaw: false,
+          cameraHint
+        });
 
-      // Basit kamera ipucu (dosya adından)
-      const lower = file.name.toLowerCase();
-      let cameraHint = null;
-      if (lower.startsWith('dsc') || lower.includes('a7r')) cameraHint = 'sony-a7r4';
-      else if (lower.startsWith('img_') || lower.includes('iphone')) cameraHint = 'iphone';
-      else if (lower.startsWith('dji_')) cameraHint = 'osmo-pocket';
-
-      const analysis = analyzeImageForSuggestions(previewImageData, {
-        mediaType: 'photo',
-        isRaw: false,
-        cameraHint
-      });
-
-      const newItem = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name: file.name,
-        file,
-        origWidth: decoded.width,
-        origHeight: decoded.height,
-        thumbUrl,
-        previewImageData,
-        grade: cloneGrade(DEFAULT_GRADE),
-        presetId: 'original',
-        customCube: null,
-        undoStack: [],
-        analysis,
-        suggestDismissed: false
-      };
-
-      if (firstAddedIdx === -1) firstAddedIdx = state.items.length;
-      state.items.push(newItem);
-      added++;
+        const newItem = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          mediaType: 'photo',
+          name: file.name,
+          file,
+          objectUrl: null,
+          duration: 0,
+          origWidth: decoded.width,
+          origHeight: decoded.height,
+          thumbUrl,
+          previewImageData,
+          grade: cloneGrade(DEFAULT_GRADE),
+          presetId: 'original',
+          customCube: null,
+          undoStack: [],
+          analysis,
+          suggestDismissed: false,
+          trimStart: 0,
+          trimEnd: 0
+        };
+        if (firstAddedIdx === -1) firstAddedIdx = state.items.length;
+        state.items.push(newItem);
+        addedPhotos++;
+      }
     } catch (err) {
-      showToast(`"${file.name}" açılamadı.`, 'error');
+      showToast(`"${file.name}" açılamadı: ${err.message}`, 'error');
     }
   }
 
-  if (added > 0) {
-    selectPhoto(firstAddedIdx);
-    showToast(added === 1 ? 'Fotoğraf yüklendi.' : `${added} fotoğraf yüklendi.`, 'success');
+  if (addedPhotos + addedVideos > 0) {
+    selectItem(firstAddedIdx);
+    const parts = [];
+    if (addedPhotos) parts.push(`${addedPhotos} fotoğraf`);
+    if (addedVideos) parts.push(`${addedVideos} video`);
+    showToast(`${parts.join(' ve ')} yüklendi.`, 'success');
   }
 }
 
-function selectPhoto(idx) {
+function stopVideoPlayback() {
+  state.videoPlaying = false;
+  if (state.videoRafId) {
+    cancelAnimationFrame(state.videoRafId);
+    state.videoRafId = null;
+  }
+  els.videoPlayer.pause();
+  els.btnVideoPlay.textContent = '▶';
+  els.btnFsPlay.textContent = '▶ Oynat';
+}
+
+function selectItem(idx) {
   if (idx < 0 || idx >= state.items.length) return;
+  stopVideoPlayback();
   state.activeIdx = idx;
   const item = getActiveItem();
+
   els.emptyState.style.display = 'none';
   els.viewerArea.style.display = 'flex';
   els.previewCanvas.width = item.previewImageData.width;
   els.previewCanvas.height = item.previewImageData.height;
 
+  if (item.mediaType === 'video') {
+    els.videoBar.style.display = 'flex';
+    els.videoPlayer.src = item.objectUrl;
+    els.videoPlayer.load();
+    els.videoScrub.max = String(Math.max(0.1, item.duration || 10));
+    els.videoScrub.value = String(item.trimStart || 0);
+    els.videoTimeLabel.textContent = `${formatTime(item.trimStart || 0)}/${formatTime(item.duration)}`;
+    updateTrimBadge();
+    if (state.lutCat === 'all') {
+      state.lutCat = 'video';
+      renderLutCategories();
+    }
+  } else {
+    els.videoBar.style.display = 'none';
+    if (state.lutCat === 'video') {
+      state.lutCat = 'all';
+      renderLutCategories();
+    }
+  }
+
   renderMultiBar();
   renderSuggestBar();
   syncAllUi();
   scheduleRender();
+}
+
+function updateTrimBadge() {
+  const item = getActiveItem();
+  if (!item || item.mediaType !== 'video') return;
+  const hasTrim = item.trimStart > 0.05 || (item.trimEnd > 0.05 && item.trimEnd < item.duration - 0.1);
+  if (hasTrim) {
+    const endT = item.trimEnd > 0 ? item.trimEnd : item.duration;
+    els.trimPill.textContent = `${formatTime(item.trimStart)}–${formatTime(endT)}`;
+    els.trimPill.style.display = 'inline-block';
+    els.btnTrimClear.style.display = 'inline-block';
+  } else {
+    els.trimPill.style.display = 'none';
+    els.btnTrimClear.style.display = 'none';
+  }
+}
+
+async function toggleVideoPlayback() {
+  const item = getActiveItem();
+  if (!item || item.mediaType !== 'video') return;
+  if (state.videoPlaying) {
+    stopVideoPlayback();
+    return;
+  }
+
+  const v = els.videoPlayer;
+  try {
+    if (v.readyState < 2) {
+      await new Promise((resolve, reject) => {
+        const ok = () => { cleanup(); resolve(); };
+        const err = () => { cleanup(); reject(new Error('Video oynatılamadı.')); };
+        const cleanup = () => {
+          v.removeEventListener('loadeddata', ok);
+          v.removeEventListener('error', err);
+        };
+        v.addEventListener('loadeddata', ok);
+        v.addEventListener('error', err);
+        v.load();
+      });
+    }
+
+    const startT = item.trimStart || 0;
+    const endT = item.trimEnd > startT ? item.trimEnd : item.duration;
+    if (v.currentTime < startT || v.currentTime >= endT - 0.05) {
+      v.currentTime = startT;
+    }
+
+    const pw = item.previewImageData.width;
+    const ph = item.previewImageData.height;
+    vidOffscreen.width = pw;
+    vidOffscreen.height = ph;
+
+    await v.play();
+    state.videoPlaying = true;
+    els.btnVideoPlay.textContent = '⏸';
+    els.btnFsPlay.textContent = '⏸ Duraklat';
+
+    const tick = () => {
+      if (!state.videoPlaying) return;
+      if (v.ended || (endT > 0 && v.currentTime >= endT)) {
+        v.currentTime = startT;
+      }
+      if (v.readyState >= 2) {
+        vidOffCtx.drawImage(v, 0, 0, pw, ph);
+        item.previewImageData = vidOffCtx.getImageData(0, 0, pw, ph);
+        renderPreview();
+        els.videoScrub.value = String(v.currentTime);
+        els.videoTimeLabel.textContent = `${formatTime(v.currentTime)}/${formatTime(item.duration)}`;
+      }
+      state.videoRafId = requestAnimationFrame(tick);
+    };
+    state.videoRafId = requestAnimationFrame(tick);
+  } catch (err) {
+    stopVideoPlayback();
+    showToast(err.message || 'Video oynatılamadı.', 'error');
+  }
+}
+
+async function scrubActiveVideo(timeSec) {
+  const item = getActiveItem();
+  if (!item || item.mediaType !== 'video') return;
+  const v = els.videoPlayer;
+  els.videoTimeLabel.textContent = `${formatTime(timeSec)}/${formatTime(item.duration)}`;
+  if (state.videoPlaying) {
+    v.currentTime = timeSec;
+    return;
+  }
+  await seekVideoElement(v, timeSec);
+  if (v.readyState >= 2) {
+    const pw = item.previewImageData.width;
+    const ph = item.previewImageData.height;
+    vidOffscreen.width = pw;
+    vidOffscreen.height = ph;
+    vidOffCtx.drawImage(v, 0, 0, pw, ph);
+    item.previewImageData = vidOffCtx.getImageData(0, 0, pw, ph);
+    scheduleRender();
+  }
 }
 
 function renderMultiBar() {
@@ -307,8 +614,8 @@ function renderMultiBar() {
   state.items.forEach((it, i) => {
     const btn = document.createElement('button');
     btn.className = `m-thumb ${i === state.activeIdx ? 'active' : ''}`;
-    btn.innerHTML = `<img src="${it.thumbUrl}" alt="" />`;
-    btn.addEventListener('click', () => selectPhoto(i));
+    btn.innerHTML = `<img src="${it.thumbUrl}" alt="" />${it.mediaType === 'video' ? '<span class="m-thumb-vid">VID</span>' : ''}`;
+    btn.addEventListener('click', () => selectItem(i));
     els.multiThumbs.appendChild(btn);
   });
 }
@@ -323,7 +630,7 @@ function renderSuggestBar() {
 
   const btnSmart = document.createElement('button');
   btnSmart.className = 'm-suggest-chip primary';
-  btnSmart.textContent = `✨ Akıllı Denge`;
+  btnSmart.textContent = '✨ Akıllı Denge';
   btnSmart.addEventListener('click', () => applySmartTone());
   els.suggestChips.appendChild(btnSmart);
 
@@ -340,7 +647,7 @@ function renderSuggestBar() {
   els.suggestBar.style.display = 'flex';
 }
 
-// --- CANLI RENDER ---
+// --- CANLI RENDER (NORMAL + TAM EKRAN SENKRON) ---
 function scheduleRender() {
   if (state.renderQueued) return;
   state.renderQueued = true;
@@ -359,29 +666,40 @@ function renderPreview() {
     state.gradedImageData = new ImageData(width, height);
   }
 
+  let outputImageData;
+
   if (state.holdingOriginal) {
-    previewCtx.putImageData(item.previewImageData, 0, 0);
-    return;
-  }
-
-  applyGradeToBuffer(srcData, state.gradedImageData.data, width, height, 4, item.grade, item.customCube);
-  applyPerspectiveWarpToBuffer(state.gradedImageData.data, width, height, 4, item.grade);
-
-  const effSharpen = (item.grade.sharpen || 0) * ((item.grade.lutStrength ?? 100) / 100);
-  if (effSharpen > 0) {
-    applySharpenRGBA(state.gradedImageData.data, width, height, effSharpen);
-  }
-
-  if (state.splitMode) {
-    const splitX = Math.max(0, Math.min(width, Math.round(width * state.splitPos)));
-    const combined = new ImageData(new Uint8ClampedArray(state.gradedImageData.data), width, height);
-    for (let y = 0; y < height; y++) {
-      const row = y * width * 4;
-      combined.data.set(srcData.subarray(row, row + splitX * 4), row);
-    }
-    previewCtx.putImageData(combined, 0, 0);
+    outputImageData = item.previewImageData;
   } else {
-    previewCtx.putImageData(state.gradedImageData, 0, 0);
+    applyGradeToBuffer(srcData, state.gradedImageData.data, width, height, 4, item.grade, item.customCube);
+    applyPerspectiveWarpToBuffer(state.gradedImageData.data, width, height, 4, item.grade);
+
+    const effSharpen = (item.grade.sharpen || 0) * ((item.grade.lutStrength ?? 100) / 100);
+    if (effSharpen > 0 && !state.videoPlaying) {
+      applySharpenRGBA(state.gradedImageData.data, width, height, effSharpen);
+    }
+
+    if (state.splitMode) {
+      const splitX = Math.max(0, Math.min(width, Math.round(width * state.splitPos)));
+      const combined = new ImageData(new Uint8ClampedArray(state.gradedImageData.data), width, height);
+      for (let y = 0; y < height; y++) {
+        const row = y * width * 4;
+        combined.data.set(srcData.subarray(row, row + splitX * 4), row);
+      }
+      outputImageData = combined;
+    } else {
+      outputImageData = state.gradedImageData;
+    }
+  }
+
+  previewCtx.putImageData(outputImageData, 0, 0);
+
+  if (state.fsOpen) {
+    if (els.fsCanvas.width !== width || els.fsCanvas.height !== height) {
+      els.fsCanvas.width = width;
+      els.fsCanvas.height = height;
+    }
+    fsCtx.putImageData(outputImageData, 0, 0);
   }
 }
 
@@ -395,6 +713,20 @@ function applyCanvasPreviewGeometry() {
   const autoScale = rad > 0.001 ? 1 + Math.sin(rad) * 1.15 : 1;
   els.previewCanvas.style.transform = `scale(${autoScale}) rotate(${angle + rot90}deg)`;
   updateCropOverlay();
+  applyFullscreenTransform();
+}
+
+function applyFullscreenTransform() {
+  if (!state.fsOpen) return;
+  const item = getActiveItem();
+  const angle = Number(item?.grade.straighten || 0);
+  const rot90 = ((Number(item?.grade.rotate90 || 0) % 360) + 360) % 360;
+  const rad = Math.abs((angle * Math.PI) / 180);
+  const autoScale = rad > 0.001 ? 1 + Math.sin(rad) * 1.15 : 1;
+  const totalScale = state.fsZoom * autoScale;
+  els.fsCanvas.style.transform = `translate(${state.fsPanX}px, ${state.fsPanY}px) scale(${totalScale}) rotate(${angle + rot90}deg)`;
+  els.btnFsZoom.textContent = state.fsZoom > 1.05 ? 'Sığdır' : '2× Yakınlaştır';
+  els.btnFsZoom.classList.toggle('active', state.fsZoom > 1.05);
 }
 
 function updateCropOverlay() {
@@ -416,18 +748,19 @@ function updateCropOverlay() {
 }
 
 // --- LUT KATEGORİLERİ & KARTLAR ---
-function getPhotoPresets() {
-  // Mobil fotoğraf sürümünde Log-video-only LUT'ları hariç tut, fotoğraf LUT'larını göster
-  const photoOnly = PRESETS.filter((p) => p.media !== 'video');
-  if (state.lutCat === 'all') return photoOnly;
-  return photoOnly.filter((p) => p.camera === state.lutCat || p.id === 'original');
+function getFilteredPresets() {
+  if (state.lutCat === 'all') return PRESETS;
+  if (state.lutCat === 'video') {
+    return PRESETS.filter((p) => p.media === 'video' || p.id === 'original' || (p.grade?.inputProfile && p.grade.inputProfile !== 'none'));
+  }
+  return PRESETS.filter((p) => p.camera === state.lutCat || p.id === 'original');
 }
 
 function renderLutCategories() {
   els.lutCatPills.innerHTML = '';
   for (const cat of MOBILE_CATS) {
     const btn = document.createElement('button');
-    btn.className = `m-cat-pill ${state.lutCat === cat.id ? 'active' : ''}`;
+    btn.className = `m-cat-pill ${cat.id === 'video' ? 'is-vid' : ''} ${state.lutCat === cat.id ? 'active' : ''}`;
     btn.textContent = cat.name;
     btn.addEventListener('click', () => {
       state.lutCat = cat.id;
@@ -442,7 +775,7 @@ function renderLutStrip() {
   const item = getActiveItem();
   const activePreset = item?.presetId || 'original';
   els.lutStrip.innerHTML = '';
-  for (const preset of getPhotoPresets()) {
+  for (const preset of getFilteredPresets()) {
     const card = document.createElement('button');
     card.className = `m-lut-card ${activePreset === preset.id ? 'active' : ''}`;
     const [c1, c2] = preset.accent || ['#f59e0b', '#334155'];
@@ -461,7 +794,7 @@ function renderLutStrip() {
 function applyPreset(preset) {
   const item = getActiveItem();
   if (!item) {
-    showToast('Önce bir fotoğraf seçin.', 'error');
+    showToast('Önce bir fotoğraf veya video seçin.', 'error');
     return;
   }
   pushUndo(item);
@@ -502,7 +835,7 @@ function applySmartTone() {
   showToast(`Akıllı denge uygulandı (${item.analysis.sceneTag})`, 'success');
 }
 
-// --- PARAMETRE ŞERİTLERİ (IŞIK / RENK / KIRP) ---
+// --- PARAMETRE ŞERİTLERİ ---
 function renderParamStrip(container, list, activeKey, onSelect) {
   const item = getActiveItem();
   container.innerHTML = '';
@@ -616,18 +949,33 @@ function syncAllUi() {
   syncColorControls();
   syncCropControls();
   applyCanvasPreviewGeometry();
-  updateTopButtons();
+  syncSplitUiVisibility();
+}
+
+// --- ORTAK FİLİGRAN ÇİZİMİ ---
+function drawWatermarkOnCtx(ctx, w, h, text) {
+  const wm = (text || '').trim();
+  if (!wm) return;
+  const fontSize = Math.max(16, Math.round(Math.min(w, h) * 0.028));
+  const pad = Math.round(fontSize * 1.1);
+  ctx.save();
+  ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'bottom';
+  ctx.shadowColor = 'rgba(0,0,0,0.65)';
+  ctx.shadowBlur = Math.round(fontSize * 0.35);
+  ctx.fillStyle = 'rgba(255,255,255,0.74)';
+  ctx.fillText(wm, w - pad, h - pad);
+  ctx.restore();
 }
 
 // --- TAM ÇÖZÜNÜRLÜKLÜ JPEG DIŞA AKTARMA ---
 async function renderFullResJpegBlob(item, { quality = 0.95, maxDim = 4096, watermarkText = '' }) {
   const decoded = await decodeImageFile(item.file);
   try {
-    // iOS Safari 16MP canvas limiti koruması
     const work = makeScaledCanvas(decoded.source, decoded.width, decoded.height, maxDim, 15_500_000);
     const imgData = work.ctx.getImageData(0, 0, work.width, work.height);
 
-    // 1. Color Grading + X-Y Perspektif + Keskinlik
     applyGradeToBuffer(imgData.data, imgData.data, work.width, work.height, 4, item.grade, item.customCube);
     applyPerspectiveWarpToBuffer(imgData.data, work.width, work.height, 4, item.grade);
 
@@ -637,7 +985,6 @@ async function renderFullResJpegBlob(item, { quality = 0.95, maxDim = 4096, wate
     }
     work.ctx.putImageData(imgData, 0, 0);
 
-    // 2. 90° Döndürme
     let curCanvas = work.canvas;
     const rot90 = ((Number(item.grade.rotate90 || 0) % 360) + 360) % 360;
     if (rot90 !== 0) {
@@ -652,7 +999,6 @@ async function renderFullResJpegBlob(item, { quality = 0.95, maxDim = 4096, wate
       curCanvas = rc;
     }
 
-    // 3. Ufuk Açısı (Straighten — siyah köşesiz otomatik ölçekli)
     const angle = Number(item.grade.straighten || 0);
     if (Math.abs(angle) > 0.05) {
       const rad = Math.abs((angle * Math.PI) / 180);
@@ -673,43 +1019,214 @@ async function renderFullResJpegBlob(item, { quality = 0.95, maxDim = 4096, wate
       curCanvas = sc;
     }
 
-    // 4. En-Boy Oranı Kırpma
     const aspect = item.grade.cropAspect || 'original';
     if (aspect !== 'original') {
       const rect = computeCropRect(curCanvas.width, curCanvas.height, aspect);
       const cc = document.createElement('canvas');
       cc.width = rect.width;
       cc.height = rect.height;
-      const cctx = cc.getContext('2d');
-      cctx.drawImage(curCanvas, rect.left, rect.top, rect.width, rect.height, 0, 0, rect.width, rect.height);
+      cc.getContext('2d').drawImage(curCanvas, rect.left, rect.top, rect.width, rect.height, 0, 0, rect.width, rect.height);
       curCanvas = cc;
     }
 
-    // 5. İsteğe bağlı Filigran / İmza
-    const wm = (watermarkText || '').trim();
-    if (wm) {
-      const fctx = curCanvas.getContext('2d');
-      const fontSize = Math.max(18, Math.round(Math.min(curCanvas.width, curCanvas.height) * 0.028));
-      const pad = Math.round(fontSize * 1.1);
-      fctx.save();
-      fctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-      fctx.textAlign = 'right';
-      fctx.textBaseline = 'bottom';
-      fctx.shadowColor = 'rgba(0,0,0,0.65)';
-      fctx.shadowBlur = Math.round(fontSize * 0.35);
-      fctx.fillStyle = 'rgba(255,255,255,0.72)';
-      fctx.fillText(wm, curCanvas.width - pad, curCanvas.height - pad);
-      fctx.restore();
-    }
+    drawWatermarkOnCtx(curCanvas.getContext('2d'), curCanvas.width, curCanvas.height, watermarkText);
 
     const blob = await new Promise((resolve, reject) => {
       curCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error('JPEG oluşturulamadı.'))), 'image/jpeg', quality);
     });
     const baseName = item.name.replace(/\.[^.]+$/, '');
-    return { blob, fileName: `${baseName}_graded.jpg` };
+    return { blob, fileName: `${baseName}_graded.jpg`, mime: 'image/jpeg' };
   } finally {
     decoded.close();
   }
+}
+
+// --- CİHAZ İÇİ SESLİ VIDEO DIŞA AKTARMA (MP4 / WebM) ---
+function pickBestVideoMime() {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const candidates = [
+    { mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
+    { mime: 'video/mp4;codecs=avc1', ext: 'mp4' },
+    { mime: 'video/mp4', ext: 'mp4' },
+    { mime: 'video/webm;codecs=vp9,opus', ext: 'webm' },
+    { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' },
+    { mime: 'video/webm', ext: 'webm' }
+  ];
+  for (const c of candidates) {
+    if (MediaRecorder.isTypeSupported(c.mime)) return c;
+  }
+  return { mime: '', ext: 'webm' };
+}
+
+async function renderGradedVideoBlob(item, { maxH = 1080, watermarkText = '', onProgress }) {
+  const codec = pickBestVideoMime();
+  if (!codec) {
+    throw new Error('Bu tarayıcı cihaz içi video kaydını (MediaRecorder) desteklemiyor.');
+  }
+
+  stopVideoPlayback();
+
+  const srcVid = document.createElement('video');
+  srcVid.playsInline = true;
+  srcVid.preload = 'auto';
+  srcVid.src = item.objectUrl;
+
+  await new Promise((resolve, reject) => {
+    const ok = () => { cleanup(); resolve(); };
+    const err = () => { cleanup(); reject(new Error('Video okunamadı.')); };
+    const cleanup = () => {
+      srcVid.removeEventListener('loadeddata', ok);
+      srcVid.removeEventListener('error', err);
+    };
+    srcVid.addEventListener('loadeddata', ok);
+    srcVid.addEventListener('error', err);
+    srcVid.load();
+  });
+
+  const startT = Math.max(0, item.trimStart || 0);
+  const endT = item.trimEnd > startT ? Math.min(item.trimEnd, srcVid.duration) : srcVid.duration;
+  const clipDur = Math.max(0.2, endT - startT);
+
+  // Hedef boyutları hesapla (çift sayıya yuvarla, maks 1920px mobil hız için)
+  let rawW = srcVid.videoWidth || 1280;
+  let rawH = srcVid.videoHeight || 720;
+  const capDim = maxH > 0 ? Math.min(maxH, 1080) : 1920;
+  const scale = Math.min(1, capDim / Math.max(rawW, rawH));
+  rawW = Math.max(2, Math.round(rawW * scale) & ~1);
+  rawH = Math.max(2, Math.round(rawH * scale) & ~1);
+
+  const workCanvas = document.createElement('canvas');
+  workCanvas.width = rawW;
+  workCanvas.height = rawH;
+  const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+
+  // Kırpma & 90° döndürme çıktı boyutu
+  const rot90 = ((Number(item.grade.rotate90 || 0) % 360) + 360) % 360;
+  const swap = rot90 === 90 || rot90 === 270;
+  const rotW = swap ? rawH : rawW;
+  const rotH = swap ? rawW : rawH;
+  const cropRect = computeCropRect(rotW, rotH, item.grade.cropAspect || 'original');
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = Math.max(2, cropRect.width & ~1);
+  outCanvas.height = Math.max(2, cropRect.height & ~1);
+  const outCtx = outCanvas.getContext('2d');
+
+  // Ses yakalama (AudioContext üzerinden orijinal ses korunur)
+  const canvasStream = outCanvas.captureStream(30);
+  let audioCtx = null;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      audioCtx = new AudioCtx();
+      if (audioCtx.state === 'suspended') await audioCtx.resume();
+      const sourceNode = audioCtx.createMediaElementSource(srcVid);
+      const destNode = audioCtx.createMediaStreamDestination();
+      sourceNode.connect(destNode);
+      for (const track of destNode.stream.getAudioTracks()) {
+        canvasStream.addTrack(track);
+      }
+    }
+  } catch {
+    srcVid.muted = true;
+  }
+
+  const bitrate = outCanvas.width >= 1000 || outCanvas.height >= 1000 ? 12_000_000 : 7_500_000;
+  const recOpts = { videoBitsPerSecond: bitrate };
+  if (codec.mime) recOpts.mimeType = codec.mime;
+
+  const recorder = new MediaRecorder(canvasStream, recOpts);
+  const chunks = [];
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) chunks.push(e.data);
+  };
+
+  await seekVideoElement(srcVid, startT);
+
+  let canceled = false;
+  let rafId = 0;
+
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      state.videoExportCancel = null;
+      if (rafId) cancelAnimationFrame(rafId);
+      srcVid.pause();
+      srcVid.src = '';
+      if (audioCtx) audioCtx.close().catch(() => {});
+    };
+
+    state.videoExportCancel = () => {
+      canceled = true;
+      if (recorder.state !== 'inactive') recorder.stop();
+    };
+
+    recorder.onstop = () => {
+      cleanup();
+      if (canceled) {
+        reject(new Error('İptal edildi.'));
+        return;
+      }
+      const outMime = codec.mime ? codec.mime.split(';')[0] : 'video/webm';
+      const blob = new Blob(chunks, { type: outMime });
+      const baseName = item.name.replace(/\.[^.]+$/, '');
+      resolve({ blob, fileName: `${baseName}_graded.${codec.ext}`, mime: outMime });
+    };
+
+    recorder.onerror = (e) => {
+      cleanup();
+      reject(new Error('Video kayıt hatası: ' + (e?.error?.message || 'bilinmeyen hata')));
+    };
+
+    const drawFrame = () => {
+      if (canceled) return;
+      if (srcVid.ended || srcVid.currentTime >= endT - 0.02) {
+        onProgress?.(100);
+        if (recorder.state !== 'inactive') recorder.stop();
+        return;
+      }
+
+      if (srcVid.readyState >= 2) {
+        workCtx.drawImage(srcVid, 0, 0, rawW, rawH);
+        const frame = workCtx.getImageData(0, 0, rawW, rawH);
+        applyGradeToBuffer(frame.data, frame.data, rawW, rawH, 4, item.grade, item.customCube);
+        applyPerspectiveWarpToBuffer(frame.data, rawW, rawH, 4, item.grade);
+        workCtx.putImageData(frame, 0, 0);
+
+        outCtx.save();
+        outCtx.clearRect(0, 0, outCanvas.width, outCanvas.height);
+        outCtx.translate(outCanvas.width / 2, outCanvas.height / 2);
+        const angle = Number(item.grade.straighten || 0);
+        if (Math.abs(angle) > 0.05) {
+          const rad = Math.abs((angle * Math.PI) / 180);
+          const sc = Math.max(
+            (rotW * Math.cos(rad) + rotH * Math.sin(rad)) / rotW,
+            (rotH * Math.cos(rad) + rotW * Math.sin(rad)) / rotH
+          );
+          outCtx.scale(sc, sc);
+        }
+        if (rot90 || Math.abs(angle) > 0.05) {
+          outCtx.rotate(((rot90 + angle) * Math.PI) / 180);
+        }
+        outCtx.drawImage(workCanvas, -rawW / 2, -rawH / 2);
+        outCtx.restore();
+
+        drawWatermarkOnCtx(outCtx, outCanvas.width, outCanvas.height, watermarkText);
+
+        const pct = Math.min(99, Math.max(1, Math.round(((srcVid.currentTime - startT) / clipDur) * 100)));
+        onProgress?.(pct);
+      }
+
+      rafId = requestAnimationFrame(drawFrame);
+    };
+
+    recorder.start(250);
+    srcVid.play().then(() => {
+      rafId = requestAnimationFrame(drawFrame);
+    }).catch((err) => {
+      cleanup();
+      reject(new Error('Video dışa aktarma başlatılamadı: ' + err.message));
+    });
+  });
 }
 
 function triggerDownload(blob, fileName) {
@@ -723,9 +1240,134 @@ function triggerDownload(blob, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+// --- TAM EKRAN İNCELEME MODU ---
+function openFullscreen() {
+  const item = getActiveItem();
+  if (!item) return;
+  state.fsOpen = true;
+  state.fsZoom = 1;
+  state.fsPanX = 0;
+  state.fsPanY = 0;
+  els.fsOverlay.style.display = 'flex';
+  els.btnFsPlay.style.display = item.mediaType === 'video' ? 'inline-block' : 'none';
+  els.btnFsPlay.textContent = state.videoPlaying ? '⏸ Duraklat' : '▶ Oynat';
+  els.fsHint.textContent = item.mediaType === 'video'
+    ? 'Basılı tut: Orijinal • Önce/Sonra ile karşılaştır'
+    : 'Basılı tut: Orijinal • Çift dokun: 2× Yakınlaştır';
+  syncSplitUiVisibility();
+  renderPreview();
+  applyFullscreenTransform();
+}
+
+function closeFullscreen() {
+  state.fsOpen = false;
+  state.fsZoom = 1;
+  state.fsPanX = 0;
+  state.fsPanY = 0;
+  els.fsOverlay.style.display = 'none';
+}
+
+// --- KAYMASIZ ÖNCE/SONRA SÜRÜKLEME & BASILI TUT ORİJİNAL ---
+function bindCanvasInteractions(holderEl, splitLineEl, origPillEl, isFullscreen = false) {
+  let activeMode = null; // 'split' | 'hold' | 'pan'
+  let startX = 0;
+  let startY = 0;
+  let basePanX = 0;
+  let basePanY = 0;
+  let lastTapAt = 0;
+
+  const updateSplitFromClientX = (clientX) => {
+    const rect = holderEl.getBoundingClientRect();
+    if (!rect.width) return;
+    state.splitPos = Math.max(0.04, Math.min(0.96, (clientX - rect.left) / rect.width));
+    syncSplitUiVisibility();
+    scheduleRender();
+  };
+
+  holderEl.addEventListener('pointerdown', (e) => {
+    if (!getActiveItem()) return;
+    e.preventDefault();
+
+    // Tam ekranda çift dokunma ile 2x yakınlaştır / sığdır
+    if (isFullscreen && !state.splitMode) {
+      const now = Date.now();
+      if (now - lastTapAt < 280) {
+        lastTapAt = 0;
+        if (state.fsZoom > 1.05) {
+          state.fsZoom = 1;
+          state.fsPanX = 0;
+          state.fsPanY = 0;
+        } else {
+          state.fsZoom = 2.2;
+          state.fsPanX = 0;
+          state.fsPanY = 0;
+        }
+        applyFullscreenTransform();
+        return;
+      }
+      lastTapAt = now;
+    }
+
+    if (state.splitMode) {
+      activeMode = 'split';
+      holderEl.setPointerCapture(e.pointerId);
+      updateSplitFromClientX(e.clientX);
+      return;
+    }
+
+    if (isFullscreen && state.fsZoom > 1.05) {
+      activeMode = 'pan';
+      startX = e.clientX;
+      startY = e.clientY;
+      basePanX = state.fsPanX;
+      basePanY = state.fsPanY;
+      holderEl.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    activeMode = 'hold';
+    state.holdingOriginal = true;
+    origPillEl.style.display = 'block';
+    renderPreview();
+  });
+
+  holderEl.addEventListener('pointermove', (e) => {
+    if (!activeMode) return;
+    e.preventDefault();
+    if (activeMode === 'split') {
+      updateSplitFromClientX(e.clientX);
+    } else if (activeMode === 'pan' && isFullscreen) {
+      state.fsPanX = basePanX + (e.clientX - startX);
+      state.fsPanY = basePanY + (e.clientY - startY);
+      applyFullscreenTransform();
+    }
+  });
+
+  const endInteraction = () => {
+    if (activeMode === 'hold') {
+      state.holdingOriginal = false;
+      origPillEl.style.display = 'none';
+      renderPreview();
+    }
+    activeMode = null;
+  };
+
+  holderEl.addEventListener('pointerup', endInteraction);
+  holderEl.addEventListener('pointercancel', endInteraction);
+
+  // iOS Safari ekstra touchmove kaymasını tamamen engelle
+  holderEl.addEventListener('touchmove', (e) => {
+    if (state.splitMode || (isFullscreen && state.fsZoom > 1.05)) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  void splitLineEl;
+}
+
 // --- OLAY BAĞLANTILARI ---
 function bindEvents() {
-  // Fotoğraf seçme
+  // Fotoğraf / Video seçme
   $('btnPickPhotosTop').addEventListener('click', () => els.photoInput.click());
   $('btnPickPhotosHero').addEventListener('click', () => els.photoInput.click());
   els.photoInput.addEventListener('change', async () => {
@@ -743,7 +1385,7 @@ function bindEvents() {
     if (!f) return;
     const item = getActiveItem();
     if (!item) {
-      showToast('Önce bir fotoğraf seçin.', 'error');
+      showToast('Önce bir fotoğraf veya video seçin.', 'error');
       return;
     }
     try {
@@ -772,11 +1414,10 @@ function bindEvents() {
   els.btnUndo.addEventListener('click', performUndo);
   els.btnSplitToggle.addEventListener('click', () => {
     state.splitMode = !state.splitMode;
-    els.splitLine.style.display = state.splitMode ? 'block' : 'none';
-    els.splitLine.style.left = `${state.splitPos * 100}%`;
-    updateTopButtons();
+    syncSplitUiVisibility();
     scheduleRender();
   });
+  els.btnFullscreen.addEventListener('click', openFullscreen);
 
   els.btnResetAll.addEventListener('click', () => {
     const item = getActiveItem();
@@ -788,6 +1429,67 @@ function bindEvents() {
     syncAllUi();
     scheduleRender();
     showToast('Tüm ayarlar sıfırlandı.', 'info');
+  });
+
+  // Tam ekran butonları
+  els.btnFsClose.addEventListener('click', closeFullscreen);
+  els.btnFsPlay.addEventListener('click', toggleVideoPlayback);
+  els.btnFsSplit.addEventListener('click', () => {
+    state.splitMode = !state.splitMode;
+    if (state.splitMode) {
+      state.fsZoom = 1;
+      state.fsPanX = 0;
+      state.fsPanY = 0;
+      applyFullscreenTransform();
+    }
+    syncSplitUiVisibility();
+    scheduleRender();
+  });
+  els.btnFsZoom.addEventListener('click', () => {
+    if (state.fsZoom > 1.05) {
+      state.fsZoom = 1;
+      state.fsPanX = 0;
+      state.fsPanY = 0;
+    } else {
+      state.splitMode = false;
+      syncSplitUiVisibility();
+      state.fsZoom = 2.2;
+      state.fsPanX = 0;
+      state.fsPanY = 0;
+      scheduleRender();
+    }
+    applyFullscreenTransform();
+  });
+
+  // Video kontrolleri & Kesme (Trim)
+  els.btnVideoPlay.addEventListener('click', toggleVideoPlayback);
+  els.videoScrub.addEventListener('input', () => {
+    scrubActiveVideo(Number(els.videoScrub.value) || 0);
+  });
+  els.btnTrimIn.addEventListener('click', () => {
+    const item = getActiveItem();
+    if (!item || item.mediaType !== 'video') return;
+    const t = Number(els.videoScrub.value) || 0;
+    item.trimStart = Math.round(t * 10) / 10;
+    if (item.trimEnd > 0 && item.trimEnd <= item.trimStart) item.trimEnd = 0;
+    updateTrimBadge();
+    showToast(`Başlangıç kesildi: ${formatTime(item.trimStart)}`, 'info');
+  });
+  els.btnTrimOut.addEventListener('click', () => {
+    const item = getActiveItem();
+    if (!item || item.mediaType !== 'video') return;
+    const t = Number(els.videoScrub.value) || 0;
+    item.trimEnd = Math.round(t * 10) / 10;
+    if (item.trimStart >= item.trimEnd) item.trimStart = 0;
+    updateTrimBadge();
+    showToast(`Bitiş kesildi: ${formatTime(item.trimEnd)}`, 'info');
+  });
+  els.btnTrimClear.addEventListener('click', () => {
+    const item = getActiveItem();
+    if (!item) return;
+    item.trimStart = 0;
+    item.trimEnd = 0;
+    updateTrimBadge();
   });
 
   $('btnCloseSuggest').addEventListener('click', () => {
@@ -806,7 +1508,7 @@ function bindEvents() {
       it.presetId = active.presetId;
       it.customCube = active.customCube;
     }
-    showToast(`Ayar ${state.items.length} fotoğrafa uygulandı.`, 'success');
+    showToast(`Ayar ${state.items.length} öğeye uygulandı.`, 'success');
   });
 
   // Alt 4 Sekme
@@ -917,7 +1619,7 @@ function bindEvents() {
     if (!item) return;
     const res = detectAutoLevelAngle(item.previewImageData);
     if (res.confidence < 0.08 || Math.abs(res.angle) < 0.15) {
-      showToast('Fotoğraf zaten düz görünüyor.', 'info');
+      showToast('Görüntü zaten düz görünüyor.', 'info');
       return;
     }
     pushUndo(item);
@@ -955,54 +1657,53 @@ function bindEvents() {
     scheduleRender();
   });
 
-  // Fotoğrafa Basılı Tut → ORİJİNAL Göster & Önce/Sonra Sürükleme
-  let draggingSplit = false;
-  els.splitLine.addEventListener('pointerdown', (e) => {
-    e.stopPropagation();
-    draggingSplit = true;
-    els.splitLine.setPointerCapture(e.pointerId);
-  });
-  els.splitLine.addEventListener('pointermove', (e) => {
-    if (!draggingSplit) return;
-    const rect = els.canvasHolder.getBoundingClientRect();
-    state.splitPos = Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / rect.width));
-    els.splitLine.style.left = `${state.splitPos * 100}%`;
-    scheduleRender();
-  });
-  els.splitLine.addEventListener('pointerup', () => { draggingSplit = false; });
-  els.splitLine.addEventListener('pointercancel', () => { draggingSplit = false; });
-
-  const startHoldOrig = (e) => {
-    if (state.splitMode || !getActiveItem() || e.target.closest('#splitLine')) return;
-    state.holdingOriginal = true;
-    els.originalPill.style.display = 'block';
-    renderPreview();
-  };
-  const endHoldOrig = () => {
-    if (!state.holdingOriginal) return;
-    state.holdingOriginal = false;
-    els.originalPill.style.display = 'none';
-    renderPreview();
-  };
-  els.canvasWrap.addEventListener('pointerdown', startHoldOrig);
-  window.addEventListener('pointerup', endHoldOrig);
-  window.addEventListener('pointercancel', endHoldOrig);
+  // Normal & Tam Ekran kaymasız Önce/Sonra + Basılı Tut + Yakınlaştırma
+  bindCanvasInteractions(els.canvasHolder, els.splitLine, els.originalPill, false);
+  bindCanvasInteractions(els.fsHolder, els.fsSplitLine, els.fsOriginalPill, true);
 
   // Dışa Aktarma Alt Çekmecesi
+  const setExportBusy = (busy, label = '') => {
+    els.exportProgWrap.style.display = busy ? 'flex' : 'none';
+    if (label) els.exportStatus.textContent = label;
+    els.btnSharePhoto.disabled = busy;
+    els.btnDownloadPhoto.disabled = busy;
+    els.btnDownloadAll.disabled = busy;
+    const isVid = getActiveItem()?.mediaType === 'video';
+    els.btnCancelVideoExport.style.display = busy && isVid ? 'block' : 'none';
+  };
+
   els.btnOpenExport.addEventListener('click', () => {
-    if (!getActiveItem()) return;
-    els.exportStatus.style.display = 'none';
-    els.btnDownloadAll.style.display = state.items.length > 1 ? 'block' : 'none';
-    if (state.items.length > 1) {
-      els.btnDownloadAll.textContent = `⬇ Tümünü İndir (${state.items.length} Fotoğraf)`;
+    const item = getActiveItem();
+    if (!item) return;
+    stopVideoPlayback();
+    const isVid = item.mediaType === 'video';
+    els.exportSheetTitle.textContent = isVid ? 'Video Kaydet & Paylaş' : 'JPEG Kaydet & Paylaş';
+    els.photoExportFields.style.display = isVid ? 'none' : 'flex';
+    els.videoExportFields.style.display = isVid ? 'flex' : 'none';
+    els.btnShareLabel.textContent = isVid ? '📤 Videoyu Paylaş / Kaydet' : '📤 Paylaş / Galeriye Kaydet';
+    els.btnDownloadLabel.textContent = isVid ? '⬇ Video Olarak İndir' : '⬇ JPEG Olarak İndir';
+
+    const photoCount = state.items.filter((i) => i.mediaType === 'photo').length;
+    els.btnDownloadAll.style.display = !isVid && photoCount > 1 ? 'block' : 'none';
+    if (!isVid && photoCount > 1) {
+      els.btnDownloadAll.textContent = `⬇ Tüm Fotoğrafları İndir (${photoCount})`;
     }
+    els.exportProgFill.style.width = '0%';
+    setExportBusy(false);
     els.exportSheet.style.display = 'flex';
   });
 
-  const closeSheet = () => { els.exportSheet.style.display = 'none'; };
+  const closeSheet = () => {
+    if (state.videoExportCancel) return;
+    els.exportSheet.style.display = 'none';
+  };
   $('btnCloseExport').addEventListener('click', closeSheet);
   els.exportSheet.addEventListener('click', (e) => {
     if (e.target === els.exportSheet) closeSheet();
+  });
+
+  els.btnCancelVideoExport.addEventListener('click', () => {
+    state.videoExportCancel?.();
   });
 
   els.expQuality.addEventListener('input', () => {
@@ -1013,70 +1714,87 @@ function bindEvents() {
     try { localStorage.setItem(STORAGE_WM_KEY, els.expWatermark.value); } catch {}
   });
 
-  const getExportOpts = () => ({
-    quality: (Number(els.expQuality.value) || 95) / 100,
-    maxDim: Number(els.expMaxDim.value) || 4096,
-    watermarkText: els.expWatermark.value || ''
-  });
+  async function produceActiveExport() {
+    const item = getActiveItem();
+    if (!item) return null;
+    if (item.mediaType === 'video') {
+      setExportBusy(true, 'Video hazırlanıyor (%0)...');
+      return renderGradedVideoBlob(item, {
+        maxH: Number(els.expVideoRes.value) || 0,
+        watermarkText: els.expWatermark.value || '',
+        onProgress: (pct) => {
+          els.exportProgFill.style.width = `${pct}%`;
+          els.exportStatus.textContent = `Video işleniyor (%${pct})...`;
+        }
+      });
+    }
+    setExportBusy(true, 'Tam kalitede JPEG hazırlanıyor...');
+    els.exportProgFill.style.width = '65%';
+    const res = await renderFullResJpegBlob(item, {
+      quality: (Number(els.expQuality.value) || 95) / 100,
+      maxDim: Number(els.expMaxDim.value) || 4096,
+      watermarkText: els.expWatermark.value || ''
+    });
+    els.exportProgFill.style.width = '100%';
+    return res;
+  }
 
   els.btnSharePhoto.addEventListener('click', async () => {
-    const item = getActiveItem();
-    if (!item) return;
     try {
-      els.exportStatus.textContent = 'Tam kalitede JPEG hazırlanıyor...';
-      els.exportStatus.style.display = 'block';
-      const { blob, fileName } = await renderFullResJpegBlob(item, getExportOpts());
-      const file = new File([blob], fileName, { type: 'image/jpeg' });
-
+      const res = await produceActiveExport();
+      if (!res) return;
+      const file = new File([res.blob], res.fileName, { type: res.mime });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({ files: [file], title: 'LumaGrade' });
         showToast('Paylaşım açıldı.', 'success');
       } else {
-        triggerDownload(blob, fileName);
-        showToast('JPEG indirildi.', 'success');
+        triggerDownload(res.blob, res.fileName);
+        showToast('Dosya indirildi.', 'success');
       }
-      closeSheet();
+      setExportBusy(false);
+      els.exportSheet.style.display = 'none';
     } catch (err) {
-      if (err?.name !== 'AbortError') showToast('Kaydetme hatası: ' + err.message, 'error');
-    } finally {
-      els.exportStatus.style.display = 'none';
+      setExportBusy(false);
+      if (err?.name !== 'AbortError') showToast(err.message || 'Kaydedilemedi.', 'error');
     }
   });
 
   els.btnDownloadPhoto.addEventListener('click', async () => {
-    const item = getActiveItem();
-    if (!item) return;
     try {
-      els.exportStatus.textContent = 'Tam kalitede JPEG hazırlanıyor...';
-      els.exportStatus.style.display = 'block';
-      const { blob, fileName } = await renderFullResJpegBlob(item, getExportOpts());
-      triggerDownload(blob, fileName);
-      showToast('JPEG indirildi.', 'success');
-      closeSheet();
+      const res = await produceActiveExport();
+      if (!res) return;
+      triggerDownload(res.blob, res.fileName);
+      showToast('Dosya indirildi.', 'success');
+      setExportBusy(false);
+      els.exportSheet.style.display = 'none';
     } catch (err) {
-      showToast('İndirme hatası: ' + err.message, 'error');
-    } finally {
-      els.exportStatus.style.display = 'none';
+      setExportBusy(false);
+      showToast(err.message || 'İndirilemedi.', 'error');
     }
   });
 
   els.btnDownloadAll.addEventListener('click', async () => {
-    if (!state.items.length) return;
-    const opts = getExportOpts();
-    els.exportStatus.style.display = 'block';
+    const photos = state.items.filter((i) => i.mediaType === 'photo');
+    if (!photos.length) return;
+    setExportBusy(true, `Hazırlanıyor: 1 / ${photos.length}...`);
     try {
-      for (let i = 0; i < state.items.length; i++) {
-        els.exportStatus.textContent = `İşleniyor: ${i + 1} / ${state.items.length}...`;
-        const { blob, fileName } = await renderFullResJpegBlob(state.items[i], opts);
-        triggerDownload(blob, fileName);
+      for (let i = 0; i < photos.length; i++) {
+        els.exportStatus.textContent = `İşleniyor: ${i + 1} / ${photos.length}...`;
+        els.exportProgFill.style.width = `${Math.round(((i + 1) / photos.length) * 100)}%`;
+        const res = await renderFullResJpegBlob(photos[i], {
+          quality: (Number(els.expQuality.value) || 95) / 100,
+          maxDim: Number(els.expMaxDim.value) || 4096,
+          watermarkText: els.expWatermark.value || ''
+        });
+        triggerDownload(res.blob, res.fileName);
         await new Promise((r) => setTimeout(r, 320));
       }
-      showToast(`${state.items.length} fotoğraf JPEG olarak indirildi.`, 'success');
-      closeSheet();
+      showToast(`${photos.length} fotoğraf JPEG olarak indirildi.`, 'success');
+      setExportBusy(false);
+      els.exportSheet.style.display = 'none';
     } catch (err) {
+      setExportBusy(false);
       showToast('Toplu indirme hatası: ' + err.message, 'error');
-    } finally {
-      els.exportStatus.style.display = 'none';
     }
   });
 }
