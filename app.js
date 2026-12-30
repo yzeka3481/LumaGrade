@@ -13,6 +13,7 @@ import {
   analyzeImageForSuggestions
 } from './grading.js';
 import { getPocket3DlogMLut } from './pocket3_lut.js';
+import { createWebGLVideoGrader } from './webgl_grader.js';
 
 const STORAGE_WM_KEY = 'lumagrade_mobile_wm_v1';
 
@@ -192,6 +193,7 @@ const previewCtx = els.previewCanvas.getContext('2d', { willReadFrequently: true
 const fsCtx = els.fsCanvas.getContext('2d', { willReadFrequently: true });
 const vidOffscreen = document.createElement('canvas');
 const vidOffCtx = vidOffscreen.getContext('2d', { willReadFrequently: true });
+let liveGlGrader = null;
 
 function showToast(msg, type = 'info') {
   els.toastEl.textContent = msg;
@@ -469,14 +471,28 @@ async function handleSelectedFiles(fileList) {
 }
 
 function stopVideoPlayback() {
+  const wasPlaying = state.videoPlaying;
   state.videoPlaying = false;
   if (state.videoRafId) {
     cancelAnimationFrame(state.videoRafId);
     state.videoRafId = null;
   }
-  els.videoPlayer.pause();
+  const v = els.videoPlayer;
+  v.pause();
   els.btnVideoPlay.textContent = '▶';
   els.btnFsPlay.textContent = '▶ Oynat';
+
+  // Duraklatınca o anki tam kareyi önizleme buffer'ına al (slider/tam ekran anında çalışsın)
+  const item = getActiveItem();
+  if (wasPlaying && item && item.mediaType === 'video' && v.readyState >= 2) {
+    const pw = item.previewImageData.width;
+    const ph = item.previewImageData.height;
+    vidOffscreen.width = pw;
+    vidOffscreen.height = ph;
+    vidOffCtx.drawImage(v, 0, 0, pw, ph);
+    item.previewImageData = vidOffCtx.getImageData(0, 0, pw, ph);
+    scheduleRender();
+  }
 }
 
 function selectItem(idx) {
@@ -568,26 +584,65 @@ async function toggleVideoPlayback() {
     vidOffscreen.width = pw;
     vidOffscreen.height = ph;
 
+    if (!liveGlGrader) liveGlGrader = createWebGLVideoGrader();
+    if (liveGlGrader) liveGlGrader.uploadLut(item.grade, item.customCube);
+
     await v.play();
     state.videoPlaying = true;
     els.btnVideoPlay.textContent = '⏸';
     els.btnFsPlay.textContent = '⏸ Duraklat';
 
-    const tick = () => {
+    const drawLiveFrame = () => {
       if (!state.videoPlaying) return;
       if (v.ended || (endT > 0 && v.currentTime >= endT)) {
         v.currentTime = startT;
       }
       if (v.readyState >= 2) {
-        vidOffCtx.drawImage(v, 0, 0, pw, ph);
-        item.previewImageData = vidOffCtx.getImageData(0, 0, pw, ph);
-        renderPreview();
+        if (liveGlGrader && !state.holdingOriginal && !state.splitMode) {
+          const glCanvas = liveGlGrader.renderFrame(v, pw, ph, pw, ph, item.grade, item.customCube, false);
+          previewCtx.drawImage(glCanvas, 0, 0, pw, ph);
+          if (state.fsOpen) {
+            if (els.fsCanvas.width !== pw || els.fsCanvas.height !== ph) {
+              els.fsCanvas.width = pw;
+              els.fsCanvas.height = ph;
+            }
+            fsCtx.drawImage(glCanvas, 0, 0, pw, ph);
+          }
+        } else if (state.holdingOriginal) {
+          previewCtx.drawImage(v, 0, 0, pw, ph);
+          if (state.fsOpen) fsCtx.drawImage(v, 0, 0, pw, ph);
+        } else if (liveGlGrader && state.splitMode) {
+          const glCanvas = liveGlGrader.renderFrame(v, pw, ph, pw, ph, item.grade, item.customCube, false);
+          const splitX = Math.max(0, Math.min(pw, Math.round(pw * state.splitPos)));
+          previewCtx.drawImage(glCanvas, 0, 0, pw, ph);
+          previewCtx.drawImage(v, 0, 0, (splitX / pw) * (v.videoWidth || pw), v.videoHeight || ph, 0, 0, splitX, ph);
+          if (state.fsOpen) {
+            if (els.fsCanvas.width !== pw || els.fsCanvas.height !== ph) {
+              els.fsCanvas.width = pw;
+              els.fsCanvas.height = ph;
+            }
+            fsCtx.drawImage(els.previewCanvas, 0, 0);
+          }
+        } else {
+          vidOffCtx.drawImage(v, 0, 0, pw, ph);
+          item.previewImageData = vidOffCtx.getImageData(0, 0, pw, ph);
+          renderPreview();
+        }
         els.videoScrub.value = String(v.currentTime);
         els.videoTimeLabel.textContent = `${formatTime(v.currentTime)}/${formatTime(item.duration)}`;
       }
-      state.videoRafId = requestAnimationFrame(tick);
+      if (typeof v.requestVideoFrameCallback === 'function') {
+        v.requestVideoFrameCallback(drawLiveFrame);
+      } else {
+        state.videoRafId = requestAnimationFrame(drawLiveFrame);
+      }
     };
-    state.videoRafId = requestAnimationFrame(tick);
+
+    if (typeof v.requestVideoFrameCallback === 'function') {
+      v.requestVideoFrameCallback(drawLiveFrame);
+    } else {
+      state.videoRafId = requestAnimationFrame(drawLiveFrame);
+    }
   } catch (err) {
     stopVideoPlayback();
     showToast(err.message || 'Video oynatılamadı.', 'error');
@@ -1258,6 +1313,15 @@ async function renderGradedVideoBlob(item, { maxH = 1080, watermarkText = '', on
   outCanvas.height = Math.max(2, cropRect.height & ~1);
   const outCtx = outCanvas.getContext('2d');
 
+  // WebGL GPU 3D LUT işleyiciyi başlat (LUT yalnızca 1 kez hesaplanır -> <2ms/kare, sıfır takılma!)
+  const hasPerspective =
+    Math.abs(Number(item.grade.perspectiveX || 0)) > 0.1 ||
+    Math.abs(Number(item.grade.perspectiveY || 0)) > 0.1;
+  const glGrader = !hasPerspective ? createWebGLVideoGrader() : null;
+  if (glGrader) {
+    glGrader.uploadLut(item.grade, item.customCube);
+  }
+
   // Ses yakalama (AudioContext üzerinden orijinal ses korunur)
   const canvasStream = outCanvas.captureStream(30);
   let audioCtx = null;
@@ -1277,7 +1341,7 @@ async function renderGradedVideoBlob(item, { maxH = 1080, watermarkText = '', on
     srcVid.muted = true;
   }
 
-  const bitrate = outCanvas.width >= 1000 || outCanvas.height >= 1000 ? 12_000_000 : 7_500_000;
+  const bitrate = outCanvas.width >= 1000 || outCanvas.height >= 1000 ? 12_000_000 : 8_000_000;
   const recOpts = { videoBitsPerSecond: bitrate };
   if (codec.mime) recOpts.mimeType = codec.mime;
 
@@ -1289,15 +1353,64 @@ async function renderGradedVideoBlob(item, { maxH = 1080, watermarkText = '', on
 
   await seekVideoElement(srcVid, startT);
 
+  const paintOneFrame = () => {
+    if (glGrader) {
+      const glCanvas = glGrader.renderFrame(
+        srcVid,
+        rawW,
+        rawH,
+        outCanvas.width,
+        outCanvas.height,
+        item.grade,
+        item.customCube,
+        true
+      );
+      outCtx.drawImage(glCanvas, 0, 0, outCanvas.width, outCanvas.height);
+    } else {
+      workCtx.drawImage(srcVid, 0, 0, rawW, rawH);
+      const frame = workCtx.getImageData(0, 0, rawW, rawH);
+      applyGradeToBuffer(frame.data, frame.data, rawW, rawH, 4, item.grade, item.customCube);
+      applyPerspectiveWarpToBuffer(frame.data, rawW, rawH, 4, item.grade);
+      workCtx.putImageData(frame, 0, 0);
+
+      outCtx.save();
+      outCtx.clearRect(0, 0, outCanvas.width, outCanvas.height);
+      outCtx.translate(outCanvas.width / 2, outCanvas.height / 2);
+      const angle = Number(item.grade.straighten || 0);
+      if (Math.abs(angle) > 0.05) {
+        const rad = Math.abs((angle * Math.PI) / 180);
+        const sc = Math.max(
+          (rotW * Math.cos(rad) + rotH * Math.sin(rad)) / rotW,
+          (rotH * Math.cos(rad) + rotW * Math.sin(rad)) / rotH
+        );
+        outCtx.scale(sc, sc);
+      }
+      if (rot90 || Math.abs(angle) > 0.05) {
+        outCtx.rotate(((rot90 + angle) * Math.PI) / 180);
+      }
+      outCtx.drawImage(workCanvas, -rawW / 2, -rawH / 2);
+      outCtx.restore();
+    }
+    drawWatermarkOnCtx(outCtx, outCanvas.width, outCanvas.height, watermarkText);
+  };
+
+  // İlk kareyi kayıt başlamadan önce çiz (siyah giriş karesi olmasın)
+  if (srcVid.readyState >= 2) paintOneFrame();
+
   let canceled = false;
   let rafId = 0;
+  let vfcId = 0;
 
   return new Promise((resolve, reject) => {
     const cleanup = () => {
       state.videoExportCancel = null;
       if (rafId) cancelAnimationFrame(rafId);
+      if (vfcId && typeof srcVid.cancelVideoFrameCallback === 'function') {
+        try { srcVid.cancelVideoFrameCallback(vfcId); } catch {}
+      }
       srcVid.pause();
       srcVid.src = '';
+      if (glGrader) glGrader.destroy();
       if (audioCtx) audioCtx.close().catch(() => {});
     };
 
@@ -1323,6 +1436,15 @@ async function renderGradedVideoBlob(item, { maxH = 1080, watermarkText = '', on
       reject(new Error('Video kayıt hatası: ' + (e?.error?.message || 'bilinmeyen hata')));
     };
 
+    const scheduleNext = () => {
+      if (canceled) return;
+      if (typeof srcVid.requestVideoFrameCallback === 'function') {
+        vfcId = srcVid.requestVideoFrameCallback(drawFrame);
+      } else {
+        rafId = requestAnimationFrame(drawFrame);
+      }
+    };
+
     const drawFrame = () => {
       if (canceled) return;
       if (srcVid.ended || srcVid.currentTime >= endT - 0.02) {
@@ -1332,42 +1454,24 @@ async function renderGradedVideoBlob(item, { maxH = 1080, watermarkText = '', on
       }
 
       if (srcVid.readyState >= 2) {
-        workCtx.drawImage(srcVid, 0, 0, rawW, rawH);
-        const frame = workCtx.getImageData(0, 0, rawW, rawH);
-        applyGradeToBuffer(frame.data, frame.data, rawW, rawH, 4, item.grade, item.customCube);
-        applyPerspectiveWarpToBuffer(frame.data, rawW, rawH, 4, item.grade);
-        workCtx.putImageData(frame, 0, 0);
-
-        outCtx.save();
-        outCtx.clearRect(0, 0, outCanvas.width, outCanvas.height);
-        outCtx.translate(outCanvas.width / 2, outCanvas.height / 2);
-        const angle = Number(item.grade.straighten || 0);
-        if (Math.abs(angle) > 0.05) {
-          const rad = Math.abs((angle * Math.PI) / 180);
-          const sc = Math.max(
-            (rotW * Math.cos(rad) + rotH * Math.sin(rad)) / rotW,
-            (rotH * Math.cos(rad) + rotW * Math.sin(rad)) / rotH
-          );
-          outCtx.scale(sc, sc);
-        }
-        if (rot90 || Math.abs(angle) > 0.05) {
-          outCtx.rotate(((rot90 + angle) * Math.PI) / 180);
-        }
-        outCtx.drawImage(workCanvas, -rawW / 2, -rawH / 2);
-        outCtx.restore();
-
-        drawWatermarkOnCtx(outCtx, outCanvas.width, outCanvas.height, watermarkText);
-
+        paintOneFrame();
         const pct = Math.min(99, Math.max(1, Math.round(((srcVid.currentTime - startT) / clipDur) * 100)));
         onProgress?.(pct);
       }
 
-      rafId = requestAnimationFrame(drawFrame);
+      scheduleNext();
     };
 
-    recorder.start(250);
+    srcVid.addEventListener('ended', () => {
+      if (!canceled && recorder.state !== 'inactive') {
+        onProgress?.(100);
+        recorder.stop();
+      }
+    }, { once: true });
+
+    recorder.start(1000);
     srcVid.play().then(() => {
-      rafId = requestAnimationFrame(drawFrame);
+      scheduleNext();
     }).catch((err) => {
       cleanup();
       reject(new Error('Video dışa aktarma başlatılamadı: ' + err.message));
