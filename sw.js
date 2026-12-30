@@ -1,9 +1,9 @@
-const CACHE_NAME = 'lumagrade-mobile-v10';
+const CACHE_NAME = 'lumagrade-mobile-v11';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=10',
-  './app.js?v=10',
+  './styles.css?v=11',
+  './app.js?v=11',
   './grading.js',
   './pocket3_lut.js',
   './webgl_grader.js',

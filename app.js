@@ -733,18 +733,16 @@ function renderMultiBar() {
     img.alt = '';
     wrap.appendChild(img);
 
-    if (totalCount > 1) {
-      const chk = document.createElement('button');
-      chk.className = `m-thumb-chk ${it.selected ? 'checked' : ''}`;
-      chk.textContent = '✓';
-      chk.title = it.selected ? 'Kayıt seçiminden çıkar' : 'Kaydetmek için seç';
-      chk.addEventListener('click', (e) => {
-        e.stopPropagation();
-        it.selected = !it.selected;
-        renderMultiBar();
-      });
-      wrap.appendChild(chk);
-    }
+    const chk = document.createElement('button');
+    chk.className = `m-thumb-chk ${it.selected ? 'checked' : ''}`;
+    chk.textContent = '✓';
+    chk.title = it.selected ? 'Kayıt seçiminden çıkar' : 'Kaydetmek için seç';
+    chk.addEventListener('click', (e) => {
+      e.stopPropagation();
+      it.selected = !it.selected;
+      renderMultiBar();
+    });
+    wrap.appendChild(chk);
 
     const del = document.createElement('button');
     del.className = 'm-thumb-del';
@@ -2151,6 +2149,12 @@ function init() {
   window.visualViewport?.addEventListener('resize', syncAppHeight);
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    let swReloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (swReloaded) return;
+      swReloaded = true;
+      window.location.reload();
+    });
     navigator.serviceWorker.register('./sw.js').then((reg) => reg.update()).catch(() => {});
   }
 }

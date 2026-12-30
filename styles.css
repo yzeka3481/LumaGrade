@@ -525,8 +525,8 @@ button:disabled {
 .m-multi-thumbs::-webkit-scrollbar { display: none; }
 
 .m-thumb {
-  width: 54px;
-  height: 54px;
+  width: 58px;
+  height: 58px;
   border-radius: 8px;
   overflow: hidden;
   border: 2px solid var(--border);
