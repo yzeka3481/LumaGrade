@@ -355,7 +355,7 @@ async function handleSelectedFiles(fileList) {
     return (
       t.startsWith('image/') ||
       t.startsWith('video/') ||
-      /\.(jpe?g|png|webp|heic|heif|mp4|mov|m4v|webm)$/i.test(f.name)
+      /\.(jpe?g|png|webp|heic|heif|mp4|mov|m4v|webm|mkv|avi|3gp|mts|m2ts)$/i.test(f.name)
     );
   });
   if (!files.length) {
@@ -368,7 +368,9 @@ async function handleSelectedFiles(fileList) {
   let firstAddedIdx = -1;
 
   for (const file of files) {
-    const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
+    const isVideo =
+      file.type.startsWith('video/') ||
+      /\.(mp4|mov|m4v|webm|mkv|avi|3gp|mts|m2ts)$/i.test(file.name);
     const lower = file.name.toLowerCase();
     let cameraHint = null;
     if (lower.startsWith('dsc') || lower.includes('a7r') || lower.startsWith('c00')) cameraHint = 'sony-a7r4';
@@ -1813,7 +1815,7 @@ function init() {
   bindEvents();
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js').then((reg) => reg.update()).catch(() => {});
   }
 }
 
