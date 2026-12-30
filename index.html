@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
-  <link rel="stylesheet" href="./styles.css?v=7" />
+  <link rel="stylesheet" href="./styles.css?v=9" />
 </head>
 <body>
   <div class="mobile-shell">
@@ -109,10 +109,9 @@
         <!-- Medya Şeridi (Silme & Kayıt Seçimi) -->
         <div class="m-multi-bar" id="multiBar" style="display:none;">
           <div class="m-multi-thumbs" id="multiThumbs"></div>
-          <div class="m-multi-actions">
-            <button class="m-mini-btn" id="btnToggleSelectAll" title="Kaydedilecekleri tümünü seç / kaldır" style="display:none;">✓ Tümü</button>
-            <button class="m-mini-action" id="btnApplyToAll" title="Bu ayarı tüm öğelere uygula" style="display:none;">Hepsine</button>
-            <button class="m-mini-danger" id="btnDeleteActive" title="Bu fotoğrafı/videoyu sil">🗑 Sil</button>
+          <div class="m-multi-actions" id="multiActions" style="display:none;">
+            <button class="m-mini-btn" id="btnToggleSelectAll" title="Kaydedilecekleri tümünü seç / kaldır">✓ Tümü</button>
+            <button class="m-mini-action" id="btnApplyToAll" title="Bu ayarı tüm öğelere uygula">Hepsine</button>
           </div>
         </div>
       </div>
@@ -313,6 +312,6 @@
   <!-- BİLDİRİM TOAST -->
   <div class="m-toast" id="toastEl"></div>
 
-  <script type="module" src="./app.js?v=7"></script>
+  <script type="module" src="./app.js?v=9"></script>
 </body>
 </html>

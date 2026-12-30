@@ -8,6 +8,7 @@ import {
   applyPerspectiveWarpToBuffer,
   detectAutoLevelAngle,
   applySharpenRGBA,
+  isIdentityGrade,
   parseCubeLut,
   analyzeImageForSuggestions
 } from './grading.js';
@@ -119,9 +120,9 @@ const els = {
   suggestChips: $('suggestChips'),
   multiBar: $('multiBar'),
   multiThumbs: $('multiThumbs'),
+  multiActions: $('multiActions'),
   btnToggleSelectAll: $('btnToggleSelectAll'),
   btnApplyToAll: $('btnApplyToAll'),
-  btnDeleteActive: $('btnDeleteActive'),
 
   lutCatPills: $('lutCatPills'),
   activeCubeRow: $('activeCubeRow'),
@@ -643,6 +644,20 @@ function removeItemAt(idx) {
   showToast(`"${removed.name}" listeden kaldırıldı.`, 'info');
 }
 
+function isItemEdited(it) {
+  if (!it) return false;
+  return Boolean(it.customCube) || !isIdentityGrade(it.grade);
+}
+
+function updateMultiEditedDots() {
+  const dots = els.multiThumbs.querySelectorAll('.m-thumb-edited');
+  dots.forEach((dot) => {
+    const idx = Number(dot.dataset.idx);
+    const it = state.items[idx];
+    dot.style.display = isItemEdited(it) ? 'block' : 'none';
+  });
+}
+
 function renderMultiBar() {
   if (state.items.length === 0) {
     els.multiBar.style.display = 'none';
@@ -693,19 +708,22 @@ function renderMultiBar() {
       wrap.appendChild(badge);
     }
 
+    const editedDot = document.createElement('span');
+    editedDot.className = 'm-thumb-edited';
+    editedDot.dataset.idx = String(i);
+    editedDot.title = 'Düzenlendi';
+    editedDot.style.display = isItemEdited(it) ? 'block' : 'none';
+    wrap.appendChild(editedDot);
+
     wrap.addEventListener('click', () => selectItem(i));
     els.multiThumbs.appendChild(wrap);
   });
 
   if (totalCount > 1) {
-    els.btnToggleSelectAll.style.display = 'inline-block';
+    els.multiActions.style.display = 'flex';
     els.btnToggleSelectAll.textContent = `✓ ${selCount}/${totalCount}`;
-    els.btnApplyToAll.style.display = 'inline-block';
-    els.btnDeleteActive.style.display = 'none';
   } else {
-    els.btnToggleSelectAll.style.display = 'none';
-    els.btnApplyToAll.style.display = 'none';
-    els.btnDeleteActive.style.display = 'inline-block';
+    els.multiActions.style.display = 'none';
   }
 }
 
@@ -805,6 +823,7 @@ function renderPreview() {
   }
 
   previewCtx.putImageData(outputImageData, 0, 0);
+  if (!state.videoPlaying) updateMultiEditedDots();
 
   if (state.fsOpen) {
     if (els.fsCanvas.width !== width || els.fsCanvas.height !== height) {
@@ -1054,6 +1073,7 @@ function syncCropControls() {
   els.btnRotate90.textContent = r90 ? `↻ ${r90}°` : '↻ 90°';
   els.btnFlipX.classList.toggle('active', Boolean(item?.grade.flipX));
   els.btnFlipY.classList.toggle('active', Boolean(item?.grade.flipY));
+  updateMultiEditedDots();
 }
 
 function syncAllUi() {
@@ -1626,10 +1646,6 @@ function bindEvents() {
     els.suggestBar.style.display = 'none';
   });
 
-  els.btnDeleteActive.addEventListener('click', () => {
-    if (state.activeIdx >= 0) removeItemAt(state.activeIdx);
-  });
-
   els.btnToggleSelectAll.addEventListener('click', () => {
     const allSel = state.items.every((x) => x.selected);
     for (const it of state.items) it.selected = !allSel;
@@ -1646,6 +1662,7 @@ function bindEvents() {
       it.presetId = active.presetId;
       it.customCube = active.customCube;
     }
+    updateMultiEditedDots();
     showToast(`Ayar ${state.items.length} öğeye uygulandı.`, 'success');
   });
 
