@@ -775,10 +775,30 @@ function updateCropOverlay() {
 }
 
 // --- LUT KATEGORİLERİ & KARTLAR ---
+const builtinCubeCache = new Map();
+
+async function loadBuiltinCube(preset) {
+  if (!preset?.builtinCubePath) return null;
+  if (builtinCubeCache.has(preset.builtinCubePath)) {
+    return builtinCubeCache.get(preset.builtinCubePath);
+  }
+  const res = await fetch(`./${preset.builtinCubePath}`);
+  if (!res.ok) throw new Error('Yerleşik Pocket 3 LUT dosyası yüklenemedi.');
+  const parsed = parseCubeLut(await res.text(), preset.name);
+  builtinCubeCache.set(preset.builtinCubePath, parsed);
+  return parsed;
+}
+
 function getFilteredPresets() {
   if (state.lutCat === 'all') return PRESETS;
   if (state.lutCat === 'video') {
-    return PRESETS.filter((p) => p.media === 'video' || p.id === 'original' || (p.grade?.inputProfile && p.grade.inputProfile !== 'none'));
+    return PRESETS.filter(
+      (p) =>
+        p.media === 'video' ||
+        p.id === 'original' ||
+        Boolean(p.builtinCubePath) ||
+        (p.grade?.inputProfile && p.grade.inputProfile !== 'none')
+    );
   }
   return PRESETS.filter((p) => p.camera === state.lutCat || p.id === 'original');
 }
@@ -818,11 +838,20 @@ function renderLutStrip() {
   }
 }
 
-function applyPreset(preset) {
+async function applyPreset(preset) {
   const item = getActiveItem();
   if (!item) {
     showToast('Önce bir fotoğraf veya video seçin.', 'error');
     return;
+  }
+  let cubeLut = null;
+  if (preset.builtinCubePath) {
+    try {
+      cubeLut = await loadBuiltinCube(preset);
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
+    }
   }
   pushUndo(item);
   const kept = {
@@ -836,7 +865,7 @@ function applyPreset(preset) {
   };
   item.grade = cloneGrade({ ...preset.grade, ...kept });
   item.presetId = preset.id;
-  item.customCube = null;
+  item.customCube = cubeLut;
   syncAllUi();
   scheduleRender();
 }
@@ -964,7 +993,8 @@ function syncAllUi() {
   els.ctrlLutStrength.value = String(str);
   els.valLutStrength.textContent = `${Math.round(str)}%`;
 
-  if (item?.customCube) {
+  const activePresetObj = PRESETS.find((p) => p.id === item?.presetId);
+  if (item?.customCube && !activePresetObj?.builtinCubePath) {
     els.activeCubeLabel.textContent = `.cube: ${item.customCube.title}`;
     els.activeCubeRow.style.display = 'flex';
   } else {
@@ -1828,12 +1858,31 @@ function bindEvents() {
   });
 }
 
+function syncAppHeight() {
+  const standalone =
+    window.navigator.standalone === true ||
+    window.matchMedia('(display-mode: standalone)').matches;
+  let h = window.visualViewport?.height || window.innerHeight;
+  if (standalone && /iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    const isPortrait = window.innerHeight >= window.innerWidth;
+    const fullScreenH = isPortrait
+      ? Math.max(window.screen.height, window.screen.width)
+      : Math.min(window.screen.height, window.screen.width);
+    if (fullScreenH > h && fullScreenH - h < 140) {
+      h = fullScreenH;
+    }
+  }
+  document.documentElement.style.setProperty('--app-h', `${Math.round(h)}px`);
+  fitCanvasHolders();
+}
+
 function init() {
   try {
     const savedWm = localStorage.getItem(STORAGE_WM_KEY);
     if (savedWm) els.expWatermark.value = savedWm;
   } catch {}
 
+  syncAppHeight();
   renderLutCategories();
   renderLutStrip();
   syncLightControls();
@@ -1846,10 +1895,16 @@ function init() {
     ro.observe(els.canvasWrap);
     ro.observe(els.fsStage);
   }
-  window.addEventListener('resize', fitCanvasHolders);
+  window.addEventListener('resize', syncAppHeight);
+  window.visualViewport?.addEventListener('resize', syncAppHeight);
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('./sw.js').then((reg) => reg.update()).catch(() => {});
+  }
+
+  // Yerleşik .cube LUT dosyalarını arka planda önceden önbelleğe al
+  for (const p of PRESETS) {
+    if (p.builtinCubePath) loadBuiltinCube(p).catch(() => {});
   }
 }
 

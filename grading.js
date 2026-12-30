@@ -863,6 +863,21 @@ export const PRESETS = [
       grain: 18,
       sharpen: 24
     }
+  },
+  {
+    id: 'dji-pocket3-official-dlogm',
+    name: 'Pocket 3 — Orijinal DJI D-Log M',
+    category: 'Osmo Pocket 3 • Resmi .cube',
+    camera: 'osmo-pocket',
+    media: 'video',
+    badge: 'POCKET 3',
+    desc: 'Resmi DJI Osmo Pocket 3 D-Log M → Rec.709 V1 (33x33x33 3D .cube LUT).',
+    accent: ['#06b6d4', '#f59e0b'],
+    builtinCubePath: 'luts/dji_pocket3_dlogm_rec709_v1.cube',
+    grade: {
+      ...DEFAULT_GRADE,
+      inputProfile: 'none'
+    }
   }
 ];
 
@@ -1402,15 +1417,19 @@ export function buildColorLut(grade, size = 33, customCubeLut = null) {
     for (let gi = 0; gi < size; gi++) {
       const g = gi * inv;
       for (let ri = 0; ri < size; ri++) {
-        let r = ri * inv;
-        let gg = g;
-        let bb = b;
+        const rawR = ri * inv;
+        const rawG = g;
+        const rawB = b;
+        let r = rawR;
+        let gg = rawG;
+        let bb = rawB;
 
         if (customCubeLut && customCubeLut.data && customCubeLut.size) {
           const sampled = sampleCubeLut01(customCubeLut.data, customCubeLut.size, r, gg, bb);
-          r = sampled[0];
-          gg = sampled[1];
-          bb = sampled[2];
+          const strength = clamp01((grade?.lutStrength ?? 100) / 100);
+          r = rawR + (sampled[0] - rawR) * strength;
+          gg = rawG + (sampled[1] - rawG) * strength;
+          bb = rawB + (sampled[2] - rawB) * strength;
         }
 
         const [or, og, ob] = gradeRgbPixel(r, gg, bb, grade, curves);
